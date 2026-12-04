@@ -86,6 +86,7 @@ function Presenter() {
   const [videoStatus, setVideoStatus] = useState<Extract<ShowMessage, { type: 'video-status' }> | null>(null)
   const videoSeq = useRef(0)
   const audience = useRef<Window | null>(null)
+  const [audienceOpen, setAudienceOpen] = useState(false)
   const audio = useRef(new Map<string, HTMLAudioElement>())
   const channel = useMemo(() => new BroadcastChannel(CHANNEL), [])
   const hub = useMemo(
@@ -331,7 +332,10 @@ function Presenter() {
   // opens normally and one click inside it makes it fullscreen.
   const openAudience = async () => {
     if (audience.current && !audience.current.closed) {
-      audience.current.focus()
+      // Second press: "청중 화면 닫기"
+      audience.current.close()
+      audience.current = null
+      setAudienceOpen(false)
       return
     }
     let features = 'popup,width=960,height=600'
@@ -354,7 +358,17 @@ function Presenter() {
     }
     setProgress('')
     audience.current = w
+    setAudienceOpen(true)
   }
+
+  // The projector window can also be closed by hand: keep the button label right
+  useEffect(() => {
+    const t = window.setInterval(() => {
+      const open = !!audience.current && !audience.current.closed
+      setAudienceOpen((cur) => (cur === open ? cur : open))
+    }, 1000)
+    return () => window.clearInterval(t)
+  }, [])
 
   const [mainRef, mainBox] = useBox()
   const [sideRef, sideBox] = useBox()
@@ -436,7 +450,7 @@ function Presenter() {
       <header>
         <strong>예배 발표기</strong>
         <span className="file">{deck.name}</span>
-        <button onClick={() => void openAudience()}>청중 화면 열기</button>
+        <button onClick={() => void openAudience()}>{audienceOpen ? '청중 화면 닫기' : '청중 화면 열기'}</button>
         <button className={editing ? 'lang on' : ''} onClick={() => setEditing((v) => !v)} title="슬라이드 삭제·복제·순서·숨기기, 글자 고치기">
           {editing ? '편집 끝' : '편집'}
         </button>

@@ -12,6 +12,17 @@ import { registerFonts } from './fonts'
 import { CHANNEL, LAN_URL, type ShowMessage, type VideoCommand } from './link'
 import './player.css'
 
+// F: fullscreen on, F again: back to a normal window. Older Safari (macOS 11) only has the webkit names.
+function toggleFullscreen() {
+  const d = document as any
+  const el = document.documentElement as any
+  if (document.fullscreenElement || d.webkitFullscreenElement) {
+    void (document.exitFullscreen?.() ?? d.webkitExitFullscreen?.())
+  } else {
+    void (el.requestFullscreen?.() ?? el.webkitRequestFullscreen?.())
+  }
+}
+
 /** The speaker icon of an audio clip is not shown on the projector (PowerPoint hides it too). */
 function withoutAudioIcons(r: RenderSlide): RenderSlide {
   const nodes = r.nodes.filter((n: any) => !(n.type === 'picture' && n.media === 'audio'))
@@ -131,7 +142,7 @@ function Audience() {
     channel.postMessage({ type: 'hello' } satisfies ShowMessage)
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'f' || e.key === 'F') {
-        void document.documentElement.requestFullscreen?.()
+        toggleFullscreen()
         return
       }
       if (e.metaKey || e.ctrlKey || e.altKey) return
