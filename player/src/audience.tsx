@@ -190,7 +190,15 @@ function Audience() {
           <SlideVideos key={state.index} clips={slide!.video} cmd={state.video} slide={state.index} channel={channel} />
         )}
       </div>
-      {state.qr && <iframe className="qr-overlay" src={`${LAN_URL}/qr`} title="통역 QR" />}
+      {state.qr && (
+        // Drawn in this page (not an iframe): an iframe over the slide left the window looking washed out in Safari
+        <div className="qr-overlay">
+          <div className="qr-title">실시간 통역 · Live interpretation</div>
+          <img src={`${LAN_URL}/qr.svg`} alt="통역 QR" />
+          <div className="qr-url">{LAN_URL}</div>
+          <div className="qr-note">교회 Wi-Fi에 연결한 뒤 휴대폰 카메라로 찍으세요 · Connect to the church Wi-Fi, then scan</div>
+        </div>
+      )}
       <CaptionBand translate={state.translate} langs={state.langs} fixed={state.fixed} scale={state.scale} lift={state.lift} />
     </div>
   )
