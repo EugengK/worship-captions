@@ -20,9 +20,14 @@ const FIT_CHARS = 240
 const MIN_FIT = 0.6
 
 /** Text size factor for a prepared caption: 1 up to FIT_CHARS, then shrinking with its length. */
-export function fitScale(chars: number): number {
-  return chars <= FIT_CHARS ? 1 : Math.max(MIN_FIT, Math.sqrt(FIT_CHARS / chars))
+export function fitScale(chars: number, limit = FIT_CHARS, min = MIN_FIT): number {
+  return chars <= limit ? 1 : Math.max(min, Math.sqrt(limit / chars))
 }
+
+/** A live caption longer than this (characters, all picked languages together) is drawn smaller, so a
+ * long sentence does not fill more than about a third of the screen. */
+const FIT_LIVE_CHARS = 150
+const MIN_FIT_LIVE = 0.55
 
 export function CaptionBand({
   translate,
@@ -85,7 +90,8 @@ export function CaptionBand({
   const shown = langs.map((c) => source.find((l) => l.lang === c)).filter((l): l is CaptionLine => !!l)
   if (!shown.length) return null
   const prepared = !!fixed && !liveNow
-  const fit = prepared ? fitScale(shown.reduce((n, l) => n + l.text.length, 0)) : 1
+  const chars = shown.reduce((n, l) => n + l.text.length, 0)
+  const fit = prepared ? fitScale(chars) : fitScale(chars, FIT_LIVE_CHARS, MIN_FIT_LIVE)
   return (
     <div
       className={`caption-band n${shown.length}${fixed && !liveNow ? ' fixed' : ''}`}

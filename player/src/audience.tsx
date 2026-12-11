@@ -31,8 +31,8 @@ function withoutAudioIcons(r: RenderSlide): RenderSlide {
 
 /**
  * Videos of the slide on screen, laid over their poster frame. Hidden until started; after the end
- * the last frame stays (as in PowerPoint). Sound comes from this window. If the browser blocks
- * sound (no click in this window yet), the video plays muted and the presenter is told.
+ * the last frame stays (as in PowerPoint). The picture is muted here; the presenter window plays the
+ * sound (a browser only plays sound in a window that was clicked).
  */
 function SlideVideos({
   clips, cmd, slide, channel,
@@ -56,25 +56,12 @@ function SlideVideos({
     }
     if (cmd.action === 'start') v.currentTime = 0
     setShown((s) => new Set(s).add(cmd.url))
-    v.muted = false
-    v.play().catch((e) => {
-      if ((e as DOMException)?.name !== 'NotAllowedError') return
-      v.muted = true
-      void v.play().catch(() => {})
-      report(v, cmd.url)
-    })
+    // The picture plays muted here: sound comes from the presenter window (see presenter.tsx), which the
+    // operator has clicked, so no click on this window is ever needed
+    v.muted = true
+    void v.play().catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cmd?.seq])
-
-  // A click in this window lets the browser play sound: unmute a video that had to start muted
-  useEffect(() => {
-    const on = () => {
-      for (const [url, v] of refs.current) if (v.muted && !v.paused) { v.muted = false; report(v, url) }
-    }
-    window.addEventListener('pointerdown', on)
-    return () => window.removeEventListener('pointerdown', on)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
 
   return (
     <>
@@ -89,6 +76,7 @@ function SlideVideos({
           }}
           src={c.url}
           preload="auto"
+          muted
           playsInline
           style={{
             left: `${c.box.left}%`, top: `${c.box.top}%`, width: `${c.box.width}%`, height: `${c.box.height}%`,

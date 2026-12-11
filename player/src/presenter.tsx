@@ -291,6 +291,24 @@ function Presenter() {
     }
   }, [deck, index])
 
+  // Sound of a video: the picture plays muted in the projector window; this window plays the same file's
+  // sound in step with it (browsers only allow sound in a window the operator has clicked, and that is this one)
+  useEffect(() => {
+    const st = videoStatus
+    if (!st) return
+    const clip = deck?.slides[index]?.video.find((c) => c.url === st.url)
+    if (!clip) return
+    const a = audioFor(st.url)
+    a.volume = clip.volume
+    if (st.playing) {
+      if (a.paused || Math.abs(a.currentTime - st.time) > 0.7) {
+        a.currentTime = st.time
+        void a.play().catch(() => {})
+      }
+    } else if (!a.paused) a.pause()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [videoStatus])
+
   const audioFor = (url: string) => {
     let a = audio.current.get(url)
     if (!a) {
@@ -550,7 +568,6 @@ function Presenter() {
                     {st.ended ? ' · 끝남 (→ 다음 슬라이드)' : ''}
                   </span>
                 )}
-                {st?.muted && <div className="warn">소리가 막혔습니다. 프로젝터 화면을 마우스로 한 번 눌러 주세요.</div>}
               </div>
             )
           })}
