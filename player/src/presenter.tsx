@@ -54,6 +54,15 @@ function Presenter() {
       return ['en']
     }
   })
+  // Prepared captions (responsive reading, lyrics, set prayers) on the projector: English only by default,
+  // since the congregation already follows the Korean text; live translation keeps every picked language.
+  const [fixedEnOnly, setFixedEnOnly] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('worshipPlayer.fixedEnOnly') !== '0'
+    } catch {
+      return true
+    }
+  })
   const [black, setBlack] = useState(false)
   // Editing (delete/duplicate/move/hide slides, change words): changes stay in memory until saved
   const source = useRef<DeckSource | null>(null)
@@ -211,8 +220,13 @@ function Presenter() {
 
   const fixed = captions?.slides.get(index + 1) ?? null
   const live = deck ? liveTranslation(translate, markers[index] ?? null, !!fixed) : false
+  // What the projector shows of the prepared captions (phones still get every language)
+  const fixedShown = useMemo(
+    () => (fixed && fixedEnOnly ? (fixed.en ? { en: fixed.en } : fixed) : fixed),
+    [fixed, fixedEnOnly],
+  )
   const show: ShowMessage = {
-    type: 'state', index, translate: live, black, langs, fixed, scale: capScale, lift: capLift, video: videoCmd, qr,
+    type: 'state', index, translate: live, black, langs, fixed: fixedShown, scale: capScale, lift: capLift, video: videoCmd, qr,
   }
 
   useEffect(() => {
@@ -234,7 +248,7 @@ function Presenter() {
   useEffect(() => {
     channel.postMessage(show)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [channel, index, live, black, langs, fixed, capScale, capLift, videoCmd, qr])
+  }, [channel, index, live, black, langs, fixedShown, capScale, capLift, videoCmd, qr])
 
   useEffect(() => {
     try {
@@ -274,6 +288,13 @@ function Presenter() {
       /* private mode: the choice is just not remembered */
     }
   }, [langs])
+  useEffect(() => {
+    try {
+      localStorage.setItem('worshipPlayer.fixedEnOnly', fixedEnOnly ? '1' : '0')
+    } catch {
+      /* not remembered */
+    }
+  }, [fixedEnOnly])
 
   // Audio: stop on leaving a slide, start clips PowerPoint would start by itself
   useEffect(() => {
@@ -499,6 +520,13 @@ function Presenter() {
             )
           })}
         </span>
+        <button
+          className={fixedEnOnly ? 'pill on' : 'pill off'}
+          onClick={() => setFixedEnOnly((v) => !v)}
+          title="교독문·찬양 가사 같은 준비된 자막을 프로젝터에 영어만 띄울지, 고른 언어를 모두 띄울지 (실시간 번역은 항상 고른 언어 모두)"
+        >
+          {fixedEnOnly ? '준비된 자막: 영어만' : '준비된 자막: 모든 언어'}
+        </button>
         {fixed ? (
           <span className="pill ready" title="자막 파일의 번역을 띄우는 중 (실시간 번역 꺼짐, 비용 없음)">
             준비된 자막
@@ -603,7 +631,7 @@ function Presenter() {
           <div className="label">{fixed ? '준비된 자막 (이 슬라이드)' : '최근 자막'}</div>
           <div className="last-caption">
             {fixed
-              ? langs.filter((c) => fixed[c]).map((c) => <div key={c}>{fixed[c]}</div>)
+              ? langs.filter((c) => fixedShown?.[c]).map((c) => <div key={c}>{fixedShown![c]}</div>)
               : lastCaption.length
                 ? lastCaption.map((l, i) => <div key={i}>{l.text}</div>)
                 : '(아직 없음)'}
