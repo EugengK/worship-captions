@@ -32,7 +32,11 @@ await build({
   legalComments: 'eof',
   tsconfig: join(ieum, 'apps/slides/tsconfig.json'),
   jsx: 'automatic',
-  define: { 'process.env.NODE_ENV': '"production"', global: 'globalThis' },
+  define: {
+    'process.env.NODE_ENV': '"production"',
+    global: 'globalThis',
+    __APP_VERSION__: JSON.stringify(readFileSync(join(here, '../VERSION'), 'utf8').trim()),
+  },
   inject: [shim('buffer-global.ts')],
   alias: {
     'node:crypto': shim('node-crypto.ts'),

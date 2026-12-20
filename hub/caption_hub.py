@@ -264,7 +264,11 @@ async def main() -> None:
 
     # The engine and the slideshow are on this Mac: their port stays on localhost.
     async with serve(handler, "localhost", args.port):
-        log.info("caption hub listening on ws://localhost:%d%s", args.port, " (demo)" if args.demo else "")
+        try:
+            ver = (Path(__file__).resolve().parent.parent / "VERSION").read_text().strip()
+        except OSError:
+            ver = "?"
+        log.info("worship-captions v%s — caption hub listening on ws://localhost:%d%s", ver, args.port, " (demo)" if args.demo else "")
         if args.lan_port:
             from phone_mic import lan_ip
             url = f"http://{lan_ip()}:{args.lan_port}/"

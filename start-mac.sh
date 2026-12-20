@@ -113,12 +113,32 @@ if [ "$MODE" != "demo" ] && [ "$MODE" != "player-demo" ]; then
   set -a; . ./.env; set +a
 fi
 
+# 지난번 허브가 (터미널을 그냥 닫는 바람에) 남아 있으면 8000·8765번을 붙들고 있어 새 허브가 못 켜집니다.
+# 이 프로젝트의 허브만 찾아 끕니다.
+if pgrep -f "hub/caption_hub.py" >/dev/null 2>&1; then
+  echo "지난번에 남은 허브를 정리합니다."
+  pkill -f "hub/caption_hub.py" 2>/dev/null || true
+  sleep 1
+fi
+echo "worship-captions v$(cat VERSION 2>/dev/null || echo '?')"
+
 HUB_ARGS=(--lan-port 8000)  # 성도 휴대폰 통역 페이지 (같은 Wi-Fi에서 http://이 맥 주소:8000)
 case "$MODE" in demo|player-demo) HUB_ARGS+=(--demo) ;; esac
 .venv/bin/python hub/caption_hub.py "${HUB_ARGS[@]+"${HUB_ARGS[@]}"}" &
 HUB_PID=$!
 trap 'kill $HUB_PID 2>/dev/null' EXIT
-sleep 1
+# 허브가 실제로 떴는지 확인합니다 (안 뜨면 QR·휴대폰 연결이 모두 안 됩니다).
+HUB_OK=0
+for _ in $(seq 1 10); do
+  curl -s -o /dev/null --max-time 1 http://localhost:8000/qr.svg && { HUB_OK=1; break; }
+  sleep 0.5
+done
+if [ "$HUB_OK" != "1" ]; then
+  echo ""
+  echo "⚠⚠ 통역 허브가 켜지지 않았습니다. 위쪽 빨간 글(오류)을 Claude에게 보내 주세요."
+  echo "⚠⚠ 이대로면 QR 코드와 '휴대폰 연결'이 안 됩니다. 이 창을 닫고 다시 시작해 보세요."
+  echo ""
+fi
 
 case "$MODE" in
   worship|worship-phone|player-demo)

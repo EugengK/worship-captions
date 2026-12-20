@@ -110,6 +110,7 @@ function Audience() {
     index: 0, translate: false, black: false, langs: ['en'], fixed: null, scale: 1, lift: 8, video: null, qr: false,
   })
   const [fullscreen, setFullscreen] = useState(false)
+  const [qrFailed, setQrFailed] = useState(false)
   const { w, h } = useWindowSize()
   const channel = useMemo(() => new BroadcastChannel(CHANNEL), [])
 
@@ -182,7 +183,11 @@ function Audience() {
         // Drawn in this page (not an iframe): an iframe over the slide left the window looking washed out in Safari
         <div className="qr-overlay">
           <div className="qr-title">실시간 통역 · Live interpretation</div>
-          <img src={`${LAN_URL}/qr.svg`} alt="통역 QR" />
+          {qrFailed ? (
+            <div className="qr-note">QR을 불러오지 못했습니다 · 통역 서버({LAN_URL})가 꺼져 있습니다</div>
+          ) : (
+            <img src={`${LAN_URL}/qr.svg`} alt="통역 QR" onError={() => setQrFailed(true)} />
+          )}
           <div className="qr-url">{LAN_URL}</div>
           <div className="qr-note">교회 Wi-Fi에 연결한 뒤 휴대폰 카메라로 찍으세요 · Connect to the church Wi-Fi, then scan</div>
         </div>

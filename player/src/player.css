@@ -41,6 +41,7 @@ button { font: inherit; cursor: pointer; }
 /* Presenter window */
 .presenter { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; }
 .presenter header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 14px; background: #1c1c1c; border-bottom: 1px solid #333; }
+.presenter header .ver { color: #888; font-size: 12px; }
 .presenter header .file { color: #888; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 30vw; }
 .presenter header button, .presenter header label, .presenter header span { white-space: nowrap; }
 .presenter header button { padding: 6px 12px; border-radius: 6px; border: 1px solid #555; background: #2a2a2a; color: #eee; }

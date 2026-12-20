@@ -13,6 +13,7 @@ import {
 } from './markers'
 import { DEFAULT_LIFT } from './CaptionBand'
 import { CHANNEL, Hub, LANGUAGES, MAX_LANGS, NEXT_KEYS, PREV_KEYS, toggleLang, LAN_URL, type CaptionLine, type ShowMessage, type VideoCommand } from './link'
+import { APP_VERSION } from './version'
 import './player.css'
 
 declare global {
@@ -400,6 +401,23 @@ function Presenter() {
     setAudienceOpen(true)
   }
 
+  // "휴대폰 연결": the QR page in its own small window (not a tab, so it never sticks to this one).
+  // Opened first, inside the click (Safari blocks windows opened later); then we check that the hub's
+  // phone server answers and say so here if it does not.
+  const openConnect = () => {
+    const w = window.open(`${LAN_URL}/connect`, 'worship-connect', 'popup,width=1100,height=820,left=60,top=40')
+    if (!w) {
+      setProgress('휴대폰 연결 창이 차단되었습니다. 주소창 오른쪽의 팝업 차단 표시에서 "항상 허용"을 고른 뒤 다시 누르세요.')
+      return
+    }
+    w.focus()
+    fetch(`${LAN_URL}/qr.svg`, { mode: 'no-cors', cache: 'no-store' })
+      .then(() => setProgress((p) => (p.startsWith('통역 서버') ? '' : p)))
+      .catch(() =>
+        setProgress(`통역 서버(${LAN_URL})가 켜져 있지 않습니다. "예배 시작" 터미널 창의 빨간 글을 확인하고, 창을 닫은 뒤 다시 시작하세요.`),
+      )
+  }
+
   // The projector window can also be closed by hand: keep the button label right
   useEffect(() => {
     const t = window.setInterval(() => {
@@ -467,7 +485,7 @@ function Presenter() {
         }}
       >
         <h1>예배 발표기</h1>
-        <p>호바트한인교회 · 실시간 번역 자막</p>
+        <p>호바트한인교회 · 실시간 번역 자막 · v{APP_VERSION}</p>
         <label className="big-button">
           예배 PPT 열기 (.pptx)
           <input type="file" accept=".pptx,.json" multiple hidden onChange={(e) => void open([...(e.target.files ?? [])])} />
@@ -488,6 +506,7 @@ function Presenter() {
     <div className="presenter">
       <header>
         <strong>예배 발표기</strong>
+        <span className="ver" title="프로그램 버전 (변경 내역: CHANGELOG.md)">v{APP_VERSION}</span>
         <span className="file">{deck.name}</span>
         <button onClick={() => void openAudience()}>{audienceOpen ? '청중 화면 닫기' : '청중 화면 열기'}</button>
         <button className={editing ? 'lang on' : ''} onClick={() => setEditing((v) => !v)} title="슬라이드 삭제·복제·순서·숨기기, 글자 고치기">
@@ -501,7 +520,7 @@ function Presenter() {
         <button className={qr ? 'lang on' : ''} onClick={() => setQr((v) => !v)} title="프로젝터에 성도용 통역 QR 코드 띄우기 (Q 키)">
           통역 QR {qr ? '끄기' : '띄우기'}
         </button>
-        <button onClick={() => window.open(`${LAN_URL}/connect`, '_blank')} title="통역·마이크·인증서 QR 모음">
+        <button onClick={openConnect} title="통역·마이크·인증서 QR 모음 (별도 창)">
           휴대폰 연결
         </button>
         <span className="langs" title={`자막 언어 (최대 ${MAX_LANGS}개, 영어는 기본)`}>
