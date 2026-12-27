@@ -12,7 +12,7 @@
  * captions take over while they come.
  */
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Hub, type CaptionLine } from './link'
+import { Hub, type CaptionLayout, type CaptionLine } from './link'
 
 const HIDE_AFTER_MS = 8000
 const GRACE_AFTER_OFF_MS = 6000
@@ -22,6 +22,11 @@ export const DEFAULT_LIFT = 8
  * With three or more languages the window per language is smaller. */
 const LIVE_VH = [0, 11, 9.5, 8, 7]
 const FIXED_VH = [0, 13, 12, 10, 8]
+/** Screen height (vh) the band window takes for n languages, as in a prepared caption (the tall size) */
+export function bandHeightVh(n: number, scale = 1): number {
+  const k = Math.max(1, Math.min(n, 4))
+  return FIXED_VH[k] * scale * k + 3.4
+}
 const MIN_FIT_LIVE = 0.6
 const MIN_FIT_FIXED = 0.45
 const KEEP = 6
@@ -38,12 +43,17 @@ export function CaptionBand({
   fixed,
   scale = 1,
   lift = DEFAULT_LIFT,
+  layout = 'overlay',
+  onActive,
 }: {
   translate: boolean
   langs: string[]
   fixed: Record<string, string> | null
   scale?: number
   lift?: number
+  layout?: CaptionLayout
+  /** Tells the page whether a caption is on screen now (the 'auto' layout shrinks the slide then) */
+  onActive?: (active: boolean) => void
 }): React.ReactElement | null {
   const [items, setItems] = useState<Item[]>([])
   const [visible, setVisible] = useState(false)
@@ -140,12 +150,18 @@ export function CaptionBand({
     lastKey.current = key
   })
 
+  const active = n > 0 && (!!fixed || visible)
+  useEffect(() => {
+    onActive?.(active)
+  }, [active, onActive])
+
   if (!n) return null
-  const perLang = (prepared ? FIXED_VH : LIVE_VH)[Math.min(n, 4)] * scale
+  // In the caption-only strip the window is always the tall size, so it fills the strip
+  const perLang = (prepared || layout === 'strip' ? FIXED_VH : LIVE_VH)[Math.min(n, 4)] * scale
   return (
     <div
       ref={bandRef}
-      className={`caption-band roll n${n}${prepared ? ' fixed' : ' live'}`}
+      className={`caption-band roll n${n}${prepared ? ' fixed' : ' live'} ${layout}`}
       aria-live="polite"
       style={{
         opacity: fixed || visible ? 1 : 0,

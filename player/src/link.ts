@@ -14,6 +14,17 @@ export type HubMessage =
   | { type: 'clear' }
   | { type: 'control'; translate?: boolean; langs?: string[]; slide?: number }
 
+/** How the caption band and the slide share the projector screen.
+ *  overlay: slide fills the screen, translucent band over its bottom (for churches that show video)
+ *  strip:   slide shrinks to leave a caption-only strip below it, always
+ *  auto:    slide fills the screen and shrinks up only while captions are showing */
+export type CaptionLayout = 'overlay' | 'strip' | 'auto'
+export const CAPTION_LAYOUTS: { id: CaptionLayout; label: string; hint: string }[] = [
+  { id: 'strip', label: '전용 칸', hint: '슬라이드를 줄여 아래에 자막 전용 칸을 둡니다 (그림이 가려지지 않음)' },
+  { id: 'overlay', label: '겹침', hint: '슬라이드가 전체 화면, 자막은 반투명 띠로 위에 겹침 (설교 영상을 보여 줄 때)' },
+  { id: 'auto', label: '자동', hint: '평소엔 전체 화면, 자막이 나올 때만 슬라이드가 줄어듦' },
+]
+
 /** Presenter ⇄ audience messages. */
 export type ShowMessage =
   | { type: 'hello' }
@@ -31,6 +42,8 @@ export type ShowMessage =
       scale: number
       /** Caption band's distance from the bottom of the screen, in % of its height */
       lift: number
+      /** How slide and captions share the screen */
+      layout: CaptionLayout
       /** Latest command for a video on this slide (seq tells a repeat from a new one) */
       video: VideoCommand | null
       /** Show the "live interpretation" QR code over the slide (Q key) */

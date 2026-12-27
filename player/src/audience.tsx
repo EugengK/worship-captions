@@ -6,7 +6,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { SlideThumb } from 'ieum-slides/SlideThumb'
 import type { RenderSlide } from '@genoffice/pptx-render'
-import { CaptionBand } from './CaptionBand'
+import { CaptionBand, bandHeightVh } from './CaptionBand'
 import { imageUrls, preloadImages, type PlayerDeck, type VideoClip } from './deck'
 import { registerFonts } from './fonts'
 import { CHANNEL, LAN_URL, type ShowMessage, type VideoCommand } from './link'
@@ -107,10 +107,11 @@ function Audience() {
   const [deck, setDeck] = useState<PlayerDeck | null>(null)
   const [images, setImages] = useState(new Map<string, HTMLImageElement>())
   const [state, setState] = useState<Omit<Extract<ShowMessage, { type: 'state' }>, 'type'>>({
-    index: 0, translate: false, black: false, langs: ['en'], fixed: null, scale: 1, lift: 8, video: null, qr: false,
+    index: 0, translate: false, black: false, langs: ['en'], fixed: null, scale: 1, lift: 8, layout: 'strip', video: null, qr: false,
   })
   const [fullscreen, setFullscreen] = useState(false)
   const [qrFailed, setQrFailed] = useState(false)
+  const [capActive, setCapActive] = useState(false)
   const { w, h } = useWindowSize()
   const channel = useMemo(() => new BroadcastChannel(CHANNEL), [])
 
@@ -167,12 +168,18 @@ function Audience() {
       </div>
     )
   }
-  // As large as fits; on a 16:10 projector the spare space stays below the slide for captions
+  // The slide is always drawn as large as fits; the layouts shrink it with a transform (so videos follow).
+  // strip: always leave the caption strip (band height + its distance from the bottom) below the slide.
+  // auto: leave it only while a caption is on screen. overlay: never.
   const width = Math.min(w, (h * render.widthPx) / render.heightPx)
+  const reserveVh = state.lift + bandHeightVh(state.langs.length, state.scale)
+  const shrunk = Math.min(w, (h * (1 - reserveVh / 100) * render.widthPx) / render.heightPx)
+  const shrink = state.layout === 'strip' || (state.layout === 'auto' && capActive)
+  const factor = shrink ? Math.min(1, shrunk / width) : 1
   return (
     <div className="audience" onClick={() => !document.fullscreenElement && void document.documentElement.requestFullscreen?.()}>
       {!fullscreen && <div className="fs-hint">화면을 한 번 누르면 전체 화면이 됩니다 (F 키도 가능)</div>}
-      <div className="audience-slide" style={{ width, visibility: state.black ? 'hidden' : 'visible' }}>
+      <div className="audience-slide" style={{ width, visibility: state.black ? 'hidden' : 'visible', transform: factor < 1 ? `scale(${factor})` : undefined }}>
         <SlideThumb slide={render} images={images} width={width} />
         {/* keyed by slide: leaving the slide removes its videos, which stops them */}
         {slide!.video.length > 0 && (
@@ -192,7 +199,7 @@ function Audience() {
           <div className="qr-note">교회 Wi-Fi에 연결한 뒤 휴대폰 카메라로 찍으세요 · Connect to the church Wi-Fi, then scan</div>
         </div>
       )}
-      <CaptionBand translate={state.translate} langs={state.langs} fixed={state.fixed} scale={state.scale} lift={state.lift} />
+      <CaptionBand translate={state.translate} langs={state.langs} fixed={state.fixed} scale={state.scale} lift={state.lift} layout={state.layout} onActive={setCapActive} />
     </div>
   )
 }

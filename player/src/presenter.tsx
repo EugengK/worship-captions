@@ -12,7 +12,7 @@ import {
   captionFileJson, liveTranslation, mismatchedSlides, parseCaptionFile, remapCaptionFile, translationStates, type CaptionFile,
 } from './markers'
 import { DEFAULT_LIFT } from './CaptionBand'
-import { CHANNEL, Hub, LANGUAGES, MAX_LANGS, NEXT_KEYS, PREV_KEYS, toggleLang, LAN_URL, type CaptionLine, type ShowMessage, type VideoCommand } from './link'
+import { CHANNEL, Hub, LANGUAGES, MAX_LANGS, NEXT_KEYS, PREV_KEYS, toggleLang, LAN_URL, type CaptionLine, type CaptionLayout, CAPTION_LAYOUTS, type ShowMessage, type VideoCommand } from './link'
 import { APP_VERSION } from './version'
 import './player.css'
 
@@ -81,6 +81,15 @@ function Presenter() {
       return Number(localStorage.getItem('worshipPlayer.capScale')) || 1
     } catch {
       return 1
+    }
+  })
+  // How the slide and captions share the projector: kept between services
+  const [capLayout, setCapLayout] = useState<CaptionLayout>(() => {
+    try {
+      const v = localStorage.getItem('worshipPlayer.capLayout')
+      return v === 'overlay' || v === 'auto' || v === 'strip' ? v : 'strip'
+    } catch {
+      return 'strip'
     }
   })
   const [hubUp, setHubUp] = useState(false)
@@ -222,7 +231,7 @@ function Presenter() {
     [fixed, fixedEnOnly],
   )
   const show: ShowMessage = {
-    type: 'state', index, translate: live, black, langs, fixed: fixedShown, scale: capScale, lift: capLift, video: videoCmd, qr,
+    type: 'state', index, translate: live, black, langs, fixed: fixedShown, scale: capScale, lift: capLift, layout: capLayout, video: videoCmd, qr,
   }
 
   useEffect(() => {
@@ -244,7 +253,7 @@ function Presenter() {
   useEffect(() => {
     channel.postMessage(show)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [channel, index, live, black, langs, fixedShown, capScale, capLift, videoCmd, qr])
+  }, [channel, index, live, black, langs, fixedShown, capScale, capLift, capLayout, videoCmd, qr])
 
   useEffect(() => {
     try {
@@ -268,6 +277,13 @@ function Presenter() {
       /* not remembered in private mode */
     }
   }, [capScale])
+  useEffect(() => {
+    try {
+      localStorage.setItem('worshipPlayer.capLayout', capLayout)
+    } catch {
+      /* not remembered */
+    }
+  }, [capLayout])
 
   // Translation engine follows the slide (it stops sending sound to Google while off).
   // Sent when the state changes and again whenever the hub (re)connects.
@@ -557,6 +573,14 @@ function Presenter() {
           자막 위치
           <button onClick={() => handleKey('[')}>▼</button>
           <button onClick={() => handleKey(']')}>▲</button>
+        </span>
+        <span className="cap-size layout-pick" title="자막과 슬라이드를 화면에 배치하는 방식">
+          자막 배치
+          {CAPTION_LAYOUTS.map((l) => (
+            <button key={l.id} className={capLayout === l.id ? 'on' : ''} title={l.hint} onClick={() => setCapLayout(l.id)}>
+              {l.label}
+            </button>
+          ))}
         </span>
         <span className={hubUp ? 'dot up' : 'dot down'} title="자막 서버 (caption_hub.py)">
           {hubUp ? '자막 서버 연결됨' : '자막 서버 없음'}

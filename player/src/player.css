@@ -5,7 +5,7 @@ button { font: inherit; cursor: pointer; }
 
 /* Projector window */
 .audience { position: relative; width: 100vw; height: 100vh; background: #000; cursor: none; }
-.audience-slide { margin: 0 auto; }
+.audience-slide { margin: 0 auto; transform-origin: top center; transition: transform 350ms ease; }
 .audience-wait { display: flex; height: 100vh; align-items: center; justify-content: center; text-align: center; line-height: 1.8; font-size: 20px; color: #bbb; background: #000; }
 .caption-band {
   position: absolute; left: 0; right: 0; bottom: 0; padding: 1.4vh 4vw 2.2vh;
@@ -15,6 +15,8 @@ button { font: inherit; cursor: pointer; }
 }
 /* The band is a fixed-height window; sentences roll up inside it (CaptionBand.tsx). Sizes scale with --cap
  * (presenter's 자막 글씨 −/+) and --fit (shrink so the newest sentence fits its window). */
+.caption-band.overlay { background: rgba(0, 0, 0, 0.6); }
+.caption-band.strip { background: transparent; }
 .caption-band.roll { display: flex; flex-direction: column; gap: 0.6vh; overflow: hidden; }
 .roll-lang { flex: 1 1 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; line-height: 1.25; }
 .roll-inner { flex: none; }
@@ -96,3 +98,6 @@ button { font: inherit; cursor: pointer; }
 .presenter .box-editor textarea { width: 100%; box-sizing: border-box; font: 15px -apple-system, 'Apple SD Gothic Neo', sans-serif; background: #111; color: #eee; border: 1px solid #555; border-radius: 6px; padding: 6px; resize: vertical; }
 .presenter .hint { color: #aaa; font-size: 13px; }
 .thumb.hidden-slide { opacity: 0.35; }
+
+.layout-pick { display: inline-flex; align-items: center; gap: 4px; }
+.layout-pick button.on { background: #2f6fde; color: #fff; }
