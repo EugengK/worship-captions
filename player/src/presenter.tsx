@@ -47,14 +47,9 @@ function Presenter() {
   const [translate, setTranslate] = useState(false)
   const [captions, setCaptions] = useState<CaptionFile | null>(null)
   const [captionWarn, setCaptionWarn] = useState('')
-  const [langs, setLangs] = useState<string[]>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('worshipPlayer.langs') || '[]')
-      return Array.isArray(saved) && saved[0] === 'en' ? saved.slice(0, MAX_LANGS) : ['en']
-    } catch {
-      return ['en']
-    }
-  })
+  // Caption languages: English only at every start. The choice is deliberately not remembered, so a
+  // language tried once in a test never comes back on a Sunday.
+  const [langs, setLangs] = useState<string[]>(['en'])
   // Prepared captions (responsive reading, lyrics, set prayers) on the projector: English only by default,
   // since the congregation already follows the Korean text; live translation keeps every picked language.
   const [fixedEnOnly, setFixedEnOnly] = useState<boolean>(() => {
@@ -282,13 +277,6 @@ function Presenter() {
     if (deck && hubUp) hub.send({ type: 'control', translate: live, langs, slide: slideNo.current })
   }, [hub, deck, live, langs, hubUp])
 
-  useEffect(() => {
-    try {
-      localStorage.setItem('worshipPlayer.langs', JSON.stringify(langs))
-    } catch {
-      /* private mode: the choice is just not remembered */
-    }
-  }, [langs])
   useEffect(() => {
     try {
       localStorage.setItem('worshipPlayer.fixedEnOnly', fixedEnOnly ? '1' : '0')
