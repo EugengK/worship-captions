@@ -279,7 +279,7 @@ def test_phone_mic_serves_page_and_queues_audio(tmp_path, monkeypatch):
 
     page, status, chunk = asyncio.run(scenario())
     assert "설교 마이크" in page
-    assert status == {"translating": False}
+    assert status == {"translating": False, "received_s": 0}  # nothing received yet when the first report is sent
     assert len(chunk) == 3200
     assert (tmp_path / "phone-mic.crt").exists() and (tmp_path / "phone-mic.key").stat().st_mode & 0o077 == 0
 

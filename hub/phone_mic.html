@@ -22,6 +22,12 @@
   #status { min-height: 1.5em; color: #bbb; }
   #translate { font-weight: 700; }
   .ok { color: #5d5; } .off { color: #f88; } .warn { color: #ffb36b; }
+  #steps { width: min(340px, 100%); text-align: left; font-size: 15px; line-height: 1.9; }
+  #steps div::before { content: '○ '; color: #777; }
+  #steps div.ok::before { content: '✔ '; color: #5d5; }
+  #steps div.bad::before { content: '✘ '; color: #f88; }
+  #steps div.ok { color: #cfc; } #steps div.bad { color: #f88; }
+  #help { max-width: 340px; font-size: 14px; line-height: 1.6; color: #ffb36b; text-align: left; }
   .note { max-width: 340px; color: #888; font-size: 14px; line-height: 1.6; }
 </style>
 </head>
@@ -31,6 +37,8 @@
   <div class="meter"><div id="bar"></div></div>
   <div id="status">'시작'을 누르세요.</div>
   <div id="translate"></div>
+  <div id="steps"><div id="s1">https 보안 연결</div><div id="s2">마이크 허용</div><div id="s3">맥에 연결</div><div id="s4">맥이 소리를 받음</div></div>
+  <div id="help"></div>
   <p class="note">
     예배 중에는 이 화면을 <b>켜 둔 채</b> 두세요. 화면이 꺼지거나 다른 앱으로 넘어가면 소리가 끊깁니다.<br>
     충전기에 꽂아 두시고, 방해 금지 모드를 켜 두세요.
@@ -44,6 +52,18 @@ const startBtn = document.getElementById('start');
 const bar = document.getElementById('bar');
 const statusEl = document.getElementById('status');
 const translateEl = document.getElementById('translate');
+const helpEl = document.getElementById('help');
+function step(id, state) { document.getElementById(id).className = state || ''; }
+function help(text) { helpEl.textContent = text || ''; }
+const CERT_HELP = '맥에 연결되지 않습니다. 같은 Wi-Fi인지(손님용·셀룰러 아님), 맥 터미널이 켜져 있는지 확인하세요. 아이폰은 인증서를 믿지 않으면 연결을 막습니다: 맥 Chrome에서 http://localhost:8000/connect 를 열어 ③번 QR을 찍어 인증서를 설치하고, 설정 > 일반 > 정보 > 인증서 신뢰 설정에서 켜세요.';
+function explain(e) {
+  const n = e && e.name;
+  if (n === 'NotAllowedError' || n === 'PermissionDeniedError') return '마이크 사용이 거부되었습니다. 아이폰: 설정 > Safari > 마이크 > 허용(또는 물어보기). 주소창의 aA 메뉴 > 웹사이트 설정 > 마이크 > 허용. 그 뒤 페이지를 새로 고치고 다시 누르세요.';
+  if (n === 'NotFoundError') return '이 기기에서 마이크를 찾지 못했습니다.';
+  if (n === 'NotReadableError') return '다른 앱이 마이크를 쓰고 있습니다. 통화·녹음·화상 앱을 끄고 다시 누르세요.';
+  if (n === 'SecurityError') return '보안 연결이 아니어서 마이크를 쓸 수 없습니다. https 주소로 열어야 합니다.';
+  return (e && e.message) ? e.message : String(e);
+}
 
 let ctx = null, stream = null, node = null, ws = null, running = false, wakeLock = null, retry = null;
 
@@ -52,6 +72,7 @@ function setStatus(text, cls) {
   statusEl.className = cls || '';
 }
 
+step('s1', window.isSecureContext && navigator.mediaDevices ? 'ok' : 'bad');
 if (!window.isSecureContext || !navigator.mediaDevices) {
   setStatus('이 페이지는 https 주소로 열어야 마이크를 쓸 수 있습니다. 맥 터미널에 나온 https:// 주소를 그대로 여세요.', 'warn');
   startBtn.disabled = true;
@@ -90,9 +111,17 @@ registerProcessor('tap', Tap);`;
 
 function connectSocket() {
   clearTimeout(retry);
+  step('s3', ''); step('s4', '');
+  let opened = false;
   ws = new WebSocket(`wss://${location.host}/ws`);
   ws.binaryType = 'arraybuffer';
-  ws.onopen = () => setStatus('맥에 연결됨 · 소리 보내는 중', 'ok');
+  setStatus('맥에 연결하는 중…', 'warn');
+  const slow = setTimeout(() => { if (!opened) help(CERT_HELP); }, 6000);
+  ws.onopen = () => {
+    opened = true; clearTimeout(slow); help('');
+    step('s3', 'ok');
+    setStatus('맥에 연결됨 · 소리 보내는 중', 'ok');
+  };
   ws.onmessage = (ev) => {
     try {
       const s = JSON.parse(ev.data);
@@ -101,11 +130,20 @@ function connectSocket() {
         translateEl.textContent = s.translating ? '번역 켜짐' : '번역 꺼짐 (찬양·성경 봉독 등)';
         translateEl.className = s.translating ? 'ok' : 'off';
       }
+      if (typeof s.received_s === 'number') {
+        step('s4', s.received_s > 0 ? 'ok' : 'bad');
+        if (s.received_s > 0) { setStatus('맥이 받은 소리: ' + s.received_s + '초', 'ok'); help(''); }
+        else help('맥에 연결은 되었지만 소리가 도착하지 않았습니다. 휴대폰 화면을 켜 두고 말해 보세요.');
+      }
     } catch (e) { /* ignore */ }
   };
+  ws.onerror = () => { step('s3', 'bad'); };
   ws.onclose = () => {
+    clearTimeout(slow);
     if (!running) return;
-    setStatus('맥과 연결이 끊겼습니다. 다시 연결하는 중…', 'warn');
+    step('s3', 'bad'); step('s4', '');
+    setStatus(opened ? '맥과 연결이 끊겼습니다. 다시 연결하는 중…' : '맥에 연결하지 못했습니다. 다시 시도하는 중…', 'warn');
+    if (!opened) help(CERT_HELP);
     retry = setTimeout(connectSocket, 2000);
   };
 }
@@ -119,20 +157,17 @@ async function keepAwake() {
 }
 
 async function start() {
+  step('s2', ''); help('');
   stream = await navigator.mediaDevices.getUserMedia({
     audio: { channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: true },
   });
   const AC = window.AudioContext || window.webkitAudioContext;
   ctx = new AC();
   await ctx.resume();
-  const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
-  await ctx.audioWorklet.addModule(url);
   const src = ctx.createMediaStreamSource(stream);
-  node = new AudioWorkletNode(ctx, 'tap');
-  const resample = makeResampler(ctx.sampleRate);
   let peak = 0, lastDraw = 0;
-  node.port.onmessage = (ev) => {
-    const frame = ev.data;
+  const resample = makeResampler(ctx.sampleRate);
+  const onFrame = (frame) => {
     for (let i = 0; i < frame.length; i++) peak = Math.max(peak, Math.abs(frame[i]));
     resample(frame, (buf) => {
       if (ws && ws.readyState === WebSocket.OPEN) ws.send(buf);
@@ -143,11 +178,23 @@ async function start() {
       peak = 0; lastDraw = now;
     }
   };
+  try {
+    if (!ctx.audioWorklet) throw new Error('no audioWorklet');
+    const url = URL.createObjectURL(new Blob([WORKLET], { type: 'application/javascript' }));
+    await ctx.audioWorklet.addModule(url);
+    node = new AudioWorkletNode(ctx, 'tap');
+    node.port.onmessage = (ev) => onFrame(ev.data);
+  } catch (err) {
+    // Older phones (or a blocked blob worklet): the older ScriptProcessor does the same job
+    node = ctx.createScriptProcessor(4096, 1, 1);
+    node.onaudioprocess = (ev) => onFrame(new Float32Array(ev.inputBuffer.getChannelData(0)));
+  }
   src.connect(node);
   // Some browsers only run a worklet that leads somewhere; a silent gain keeps it out of the speaker
   const mute = ctx.createGain();
   mute.gain.value = 0;
   node.connect(mute).connect(ctx.destination);
+  step('s2', 'ok');
   running = true;
   connectSocket();
   keepAwake();
@@ -166,6 +213,7 @@ function stop() {
   ctx = stream = node = ws = wakeLock = null;
   bar.style.width = '0';
   translateEl.textContent = '';
+  step('s2', ''); step('s3', ''); step('s4', ''); help('');
   setStatus('멈춤. 다시 시작하려면 \'시작\'을 누르세요.');
   startBtn.textContent = '시작';
   startBtn.classList.remove('on');
@@ -177,9 +225,10 @@ startBtn.onclick = async () => {
   try {
     await start();
   } catch (e) {
-    setStatus('마이크를 쓸 수 없습니다: ' + (e && e.message ? e.message : e) +
-      ' — 설정 > Safari > 마이크 에서 허용으로 바꾼 뒤 다시 누르세요.', 'warn');
     stop();
+    step('s2', 'bad');
+    setStatus('마이크를 쓸 수 없습니다.', 'warn');
+    help(explain(e));
   } finally {
     startBtn.disabled = false;
   }

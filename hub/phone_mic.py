@@ -170,6 +170,8 @@ class PhoneMic:
 
     async def run(self, queue: asyncio.Queue, meter=None) -> None:
         ip, name = lan_ip(), local_name()
+        if ip.startswith("127."):
+            log.warning("⚠ 맥의 Wi-Fi 주소를 찾지 못했습니다(인터넷·Wi-Fi 연결 확인). 휴대폰이 이 주소로는 연결할 수 없습니다.")
         cert, key = ensure_cert(ip, name)
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(cert, key)
@@ -180,15 +182,19 @@ class PhoneMic:
             self.active = ws
             log.info("휴대폰 마이크 연결됨 (%s)", ws.remote_address[0] if ws.remote_address else "?")
 
+            received = 0  # bytes of 16 kHz 16-bit mono audio received from this phone
+
             async def report():
                 while True:
-                    await ws.send(json.dumps(self.status()))
+                    # received_s lets the phone page show that the sound really reached the Mac
+                    await ws.send(json.dumps({**self.status(), "received_s": round(received / 32000)}))
                     await asyncio.sleep(2)
 
             reporter = asyncio.create_task(report())
             try:
                 async for msg in ws:
                     if isinstance(msg, bytes) and msg and len(msg) % 2 == 0:
+                        received += len(msg)
                         queue.put_nowait(msg)
                         if meter:
                             meter.feed(msg, time.monotonic())
