@@ -344,3 +344,42 @@ def test_phone_mic_certificate_is_trusted_through_the_mac_ca(tmp_path, monkeypat
     ca_before = (tmp_path / "ca.crt").read_bytes()
     phone_mic.ensure_cert("10.1.2.3", "other.local")  # new Wi-Fi address: new page certificate, same CA
     assert (tmp_path / "ca.crt").read_bytes() == ca_before
+
+
+def test_latency_is_logged_per_caption(tmp_path, caplog):
+    import json as _json
+    import logging
+    import numpy as np
+    from live_engine import GatedQueue
+
+    class SlowTranslator:
+        langs = ["en"]
+
+        async def translate(self, sentence, context, hint=""):
+            await asyncio.sleep(0.3)
+            return {"en": "EN"}
+
+    class Hub:
+        async def send(self, msg):
+            await asyncio.sleep(0.05)
+
+    async def scenario():
+        logfile = tmp_path / "t.jsonl"
+        engine = Engine(None, SlowTranslator(), Hub(), ["en"], logfile)
+        q = GatedQueue(lambda: True, engine.voice.feed)
+        loud = (np.ones(1600) * 4000).astype(np.int16).tobytes()
+        q.put_nowait(loud)                   # the speaker makes a sound ...
+        await asyncio.sleep(0.5)             # ... then stops
+        loop_task = asyncio.create_task(engine._translate_loop())
+        await engine.on_text("끝나는 문장입니다. ")
+        await engine.pending.join()
+        loop_task.cancel()
+        return _json.loads(logfile.read_text(encoding="utf-8").splitlines()[0])
+
+    with caplog.at_level(logging.INFO, logger="live-engine"):
+        row = asyncio.run(scenario())
+    lat = row["lat"]
+    assert 0.45 <= lat["말끝→확정"] <= 0.9
+    assert 0.25 <= lat["번역"] <= 0.6 and lat["전송"] >= 0.04
+    assert lat["합계"] >= lat["말끝→확정"] + lat["번역"] and lat["원고"] is False
+    assert any("⏱" in r.message and "합계(말끝→자막)" in r.message for r in caplog.records)

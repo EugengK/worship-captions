@@ -383,15 +383,35 @@ class HubClient:
             await asyncio.sleep(3)
 
 
+class VoiceClock:
+    """Remembers when the speaker last made a sound (measured as chunks reach this Mac), so the log
+    can show how long each caption took after the speaker stopped (the ⏱ lines)."""
+
+    VOICE_LEVEL = 3  # same threshold the mic meter uses for "something is heard"
+
+    def __init__(self):
+        self.last = 0.0
+
+    def feed(self, chunk: bytes, now: float) -> None:
+        try:
+            if level(chunk) >= self.VOICE_LEVEL:
+                self.last = now
+        except Exception:  # never let a measurement problem touch the audio path
+            pass
+
+
 class GatedQueue(asyncio.Queue):
     """Audio queue that drops sound while translation is off, so nothing is sent to Google."""
 
-    def __init__(self, is_open):
+    def __init__(self, is_open, on_chunk=None):
         super().__init__()
         self.is_open = is_open
+        self.on_chunk = on_chunk
 
     def put_nowait(self, item) -> None:
         if item is None or self.is_open():  # None ends a file replay and always passes
+            if item is not None and self.on_chunk:
+                self.on_chunk(item, time.monotonic())
             super().put_nowait(item)
 
 
@@ -405,6 +425,8 @@ class Engine:
         self.context = []
         self.logfile = logfile
         self.pending = asyncio.Queue()
+        self.voice = VoiceClock()
+        self.timing = {}  # translation task -> timestamps for the ⏱ log line
         self.translating = True  # the worship player switches this per slide; without it, always on
 
     def on_control(self, msg: dict) -> None:
@@ -436,14 +458,21 @@ class Engine:
             rest = self.buffer.text.strip()  # finish the sentence that was being spoken
             if rest:
                 self.buffer.text = ""
-                self._start(rest)
+                self._start(rest, "번역 끔")
 
     async def on_text(self, fragment: str) -> None:
         log.info("인식: %s", fragment.strip())
         for sentence in self.buffer.feed(fragment, time.monotonic()):
-            self._start(sentence)
+            self._start(sentence, "문장 끝")
 
-    def _start(self, sentence: str) -> None:
+    def _track(self, task, reason: str, prepared: bool) -> None:
+        """Notes when this sentence was settled and when its translation finished (⏱ log)."""
+        now = time.monotonic()
+        meta = {"settled": now, "voice": self.voice.last, "reason": reason, "prepared": prepared}
+        self.timing[task] = meta
+        task.add_done_callback(lambda _t: meta.setdefault("done", time.monotonic()))
+
+    def _start(self, sentence: str, reason: str = "문장 끝") -> None:
         """Starts translating at once (sentences overlap) but keeps them in spoken order.
 
         With a sermon script: a sentence said exactly as written takes its prepared translation
@@ -460,6 +489,7 @@ class Engine:
             if m.exact and (out := self.script.translation(m, self.langs)) is not None:
                 log.info("%s 문장 그대로 → 준비된 번역", where)
                 task = asyncio.create_task(self._prepared({**out, "_src": f"script:{m.index + 1}"}))
+                self._track(task, reason, True)
                 self.context.append(sentence)
                 self.pending.put_nowait((sentence, task))
                 return
@@ -470,10 +500,12 @@ class Engine:
                 log.info("원고에 없음 → 즉석 번역")
         if hint:
             task = asyncio.create_task(self.translator.translate(sentence, self.context[-3:], hint=hint))
+            self._track(task, reason, False)
             self.context.append(sentence)
             self.pending.put_nowait((sentence, task))
             return
         task = asyncio.create_task(self.translator.translate(sentence, self.context[-3:]))
+        self._track(task, reason, False)
         self.context.append(sentence)
         self.pending.put_nowait((sentence, task))
 
@@ -486,7 +518,7 @@ class Engine:
             await asyncio.sleep(0.3)
             s = self.buffer.flush_if_idle(time.monotonic())
             if s:
-                self._start(s)
+                self._start(s, "무음 대기")
 
     async def _translate_loop(self) -> None:
         while True:
@@ -498,22 +530,50 @@ class Engine:
                 if is_fatal(msg):
                     raise FatalError(msg) from None
                 log.warning("translation failed: %s", msg)
+                self.timing.pop(task, None)
                 self.pending.task_done()
                 continue
+            t_got = time.monotonic()
             lines = [{"lang": c, "text": out[c]} for c in self.langs if out.get(c)]
             # The Korean as heard, for the congregation phones' "한국어 자막" (the projector ignores it)
             lines.append({"lang": "ko", "text": sentence})
             if lines:
                 await self.hub.send({"type": "caption", "lines": lines})
+            t_sent = time.monotonic()
             log.info("%s -> %s", sentence, " | ".join(l["text"] for l in lines))
+            lat = self._latency(task, t_got, t_sent)
             if self.logfile:
                 with self.logfile.open("a", encoding="utf-8") as f:
                     f.write(json.dumps({"t": dt.datetime.now().isoformat(timespec="seconds"),
-                                        "ko": sentence, **out}, ensure_ascii=False) + "\n")
+                                        "ko": sentence, **out, **({"lat": lat} if lat else {})},
+                                       ensure_ascii=False) + "\n")
             self.pending.task_done()
 
+    def _latency(self, task, t_got: float, t_sent: float):
+        """One ⏱ line per caption: where the time went. Seconds, all measured on this Mac:
+        말끝→확정 = speaker stopped -> sentence complete (speech recognition + waiting for the sentence end;
+        only meaningful when the speaker really paused), 번역 = translation call (0 for a prepared one),
+        순서대기 = waited for the sentence before it, 전송 = sending to the hub. 합계 = speaker stopped -> caption sent."""
+        meta = self.timing.pop(task, None)
+        if not meta:
+            return None
+        done = meta.get("done", t_got)
+        stopped = meta["voice"] and meta["settled"] - meta["voice"] > 0.3  # speaker is silent now
+        lat = {"문장확정→자막": round(t_sent - meta["settled"], 2), "번역": round(done - meta["settled"], 2),
+               "순서대기": round(max(0.0, t_got - done), 2), "전송": round(t_sent - t_got, 2),
+               "확정이유": meta["reason"], "원고": meta["prepared"]}
+        if stopped:
+            lat["말끝→확정"] = round(meta["settled"] - meta["voice"], 2)
+            lat["합계"] = round(t_sent - meta["voice"], 2)
+        log.info("⏱ %s | 번역 %.1fs | 순서대기 %.1fs | 전송 %.2fs | 확정→자막 %.1fs%s  [%s]",
+                 f"말끝→확정 {lat['말끝→확정']:.1f}s" if stopped else "말 이어지는 중",
+                 lat["번역"], lat["순서대기"], lat["전송"], lat["문장확정→자막"],
+                 f" | 합계(말끝→자막) {lat['합계']:.1f}s" if stopped else "",
+                 meta["reason"] + (", 원고" if meta["prepared"] else ""))
+        return lat
+
     async def run(self, audio_task_factory) -> None:
-        audio = GatedQueue(lambda: self.translating)
+        audio = GatedQueue(lambda: self.translating, self.voice.feed)
         translator = asyncio.create_task(self._translate_loop())
         tasks = [asyncio.create_task(self._idle_flusher()), translator,
                  asyncio.create_task(audio_task_factory(audio))]
