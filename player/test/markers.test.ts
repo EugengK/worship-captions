@@ -75,3 +75,9 @@ test('captions follow slides that are deleted, duplicated or moved', async () =>
   assert.deepEqual(JSON.parse(captionFileJson(m)).slides, { '1': { live: true, en: 'three' }, '2': { live: false }, '3': { en: 'two' } })
   assert.deepEqual(parseCaptionFile(captionFileJson(m)).slides, m.slides)
 })
+
+test('a short title box is no mismatch; another slide is', async () => {
+  const { parseCaptionFile, mismatchedSlides } = await import('../src/markers.ts')
+  const f = parseCaptionFile(JSON.stringify({ slides: { '1': { ko: '고백기도인도자성부하나님께' }, '2': { ko: '고백기도인도자' }, '3': { ko: '봉헌' } } }))
+  assert.deepEqual(mismatchedSlides(f, (no) => ['고백 기도', '교회 소식', ''][no - 1]), [2, 3])
+})

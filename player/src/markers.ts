@@ -96,8 +96,10 @@ const squash = (s: string) => s.replace(/\s+/g, '')
 export function mismatchedSlides(file: CaptionFile, slideText: (no: number) => string | undefined): number[] {
   const out: number[] = []
   for (const [no, ko] of file.expect) {
-    const text = slideText(no)
-    if (text === undefined || !squash(text).startsWith(squash(ko).slice(0, 12))) out.push(no)
+    // The slide text is only its first box, often a short title ("고백 기도"): compare as far as it goes
+    const text = squash(slideText(no) ?? '')
+    const want = squash(ko).slice(0, 12)
+    if (!text || !(text.startsWith(want) || want.startsWith(text))) out.push(no)
   }
   return out
 }

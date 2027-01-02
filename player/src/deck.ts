@@ -107,14 +107,16 @@ export async function loadDeck(
   await registerFonts(document, fonts)
   const metrics = new CanvasMetrics(fonts)
 
-  const urls = new Map<string, string | undefined>()
+  // Kept with the bytes they were made from: after deleting or undoing, a new picture can take an old one's name
+  const urls = new Map<string, { bytes: Uint8Array | null; url: string | undefined }>()
   const media = (ref: string) => {
-    if (urls.has(ref)) return urls.get(ref)
     const b = opened.archive.readBytes(ref)
+    const known = urls.get(ref)
+    if (known && known.bytes === b) return known.url
     const mime = MIME[ref.split('.').pop()?.toLowerCase() ?? '']
     // emf/wmf previews have no browser decoder; the engine falls back to its own drawing
     const url = b && mime ? URL.createObjectURL(new Blob([b], { type: mime })) : undefined
-    urls.set(ref, url)
+    urls.set(ref, { bytes: b, url })
     return url
   }
   const source: DeckSource = { opened, media, metrics }

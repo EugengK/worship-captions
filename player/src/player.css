@@ -116,7 +116,24 @@ button { font: inherit; cursor: pointer; }
 .menubar .menu-item .lab { flex: 1; }
 .menubar .menu-item .hint { color: #999; font-size: 12px; margin-left: 16px; }
 .presenter .item-list { display: flex; flex-direction: column; gap: 4px; }
-.presenter .item-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid #333; border-radius: 6px; background: #20242c; font-size: 13px; }
-.presenter .item-row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.presenter .item-row input[type=color] { width: 28px; height: 24px; padding: 0; border: 1px solid #555; background: none; }
-.presenter .item-row button { padding: 3px 8px; border-radius: 6px; border: 1px solid #555; background: #2a2a2a; color: #eee; }
+.presenter .item-row { padding: 5px 8px; border: 1px solid #333; border-radius: 6px; background: #20242c; color: #eee; font-size: 13px; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.presenter .item-row.on { border-color: #2f6fde; background: #24385f; }
+.presenter .format-panel { display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 1px solid #2f6fde; border-radius: 6px; }
+.presenter .format-panel button.on { background: #2f6fde; border-color: #2f6fde; }
+.presenter .format-panel button.danger { background: #5a2a2a; border-color: #8a3a3a; }
+.presenter .format-panel label { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: #ccc; }
+.presenter .format-panel input[type=color] { width: 32px; height: 26px; padding: 0; border: 1px solid #555; background: none; }
+.presenter .format-panel input.size { width: 58px; padding: 4px; border: 1px solid #555; border-radius: 6px; background: #111; color: #eee; }
+
+/* Slide being edited: selection frame, handles, centre guides */
+.slide-editor { position: relative; touch-action: none; user-select: none; -webkit-user-select: none; cursor: default; }
+.slide-editor .sel-box { position: absolute; box-sizing: border-box; outline: 2px solid #4a90ff; cursor: move; }
+.slide-editor .handle { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; box-sizing: border-box; background: #fff; border: 2px solid #2f6fde; border-radius: 50%; }
+.slide-editor .guide { position: absolute; background: #ff4fa0; pointer-events: none; }
+
+/* Background music bar */
+.presenter .bgm { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid #444; border-radius: 8px; background: #1b1f27; font-size: 13px; flex: none; }
+.presenter .bgm button { padding: 5px 10px; border-radius: 6px; border: 1px solid #555; background: #2a2a2a; color: #eee; white-space: nowrap; }
+.presenter .bgm button.on { background: #1f7a3a; border-color: #2fa252; }
+.presenter .bgm .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #bbb; }
+.presenter .bgm input { width: 90px; }

@@ -7,7 +7,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { SlideThumb } from 'ieum-slides/SlideThumb'
 import { imageUrls, loadDeck, preloadImages, type DeckSource, type PlayerDeck } from './deck'
-import { applyEdit, download, posterPng, savedPptx, slideItems, textBoxes, type EditOp } from './edit'
+import {
+  applyEdit, download, posterPng, restoreSnapshot, savedPptx, SHAPES, slideItems, takeSnapshot, textBoxes, type EditOp, type Snapshot,
+} from './edit'
+import type { TextFormat } from './geometry'
+import { useBgm } from './bgm'
+import { FormatPanel } from './FormatPanel'
+import { SlideEditor } from './SlideEditor'
 import { MenuBar, type Menu } from './MenuBar'
 import {
   captionFileJson, liveTranslation, mismatchedSlides, parseCaptionFile, remapCaptionFile, translationStates, type CaptionFile,
@@ -35,6 +41,20 @@ function useBox(): [(el: HTMLElement | null) => void, { w: number; h: number }] 
   }, [])
   return [ref, box]
 }
+
+/** One step back or forward: the opened file, what the windows draw, the captions and the slide shown. */
+interface HistoryStep {
+  file: Snapshot
+  deck: PlayerDeck
+  /** undefined: the step stayed inside one slide, so captions are left as they are */
+  captions: CaptionFile | null | undefined
+  /** slide to show after taking this step, and after taking it back */
+  index: number
+  back: number
+}
+const HISTORY_MAX = 50
+/** Edits after which another slide is on screen or the numbers moved; all others stay inside one slide. */
+const SLIDE_OPS = new Set<EditOp['kind']>(['delete', 'duplicate', 'move', 'newSlide'])
 
 /** Fit a 16:9 slide inside a box. */
 const fit = (box: { w: number; h: number }, aspect: number) => Math.max(0, Math.min(box.w, box.h * aspect))
@@ -64,6 +84,15 @@ function Presenter() {
   // Editing (delete/duplicate/move/hide slides, change words): changes stay in memory until saved
   const source = useRef<DeckSource | null>(null)
   const [editing, setEditing] = useState(false)
+  const [selected, setSelected] = useState<string | null>(null)
+  const undoStack = useRef<HistoryStep[]>([])
+  const redoStack = useRef<HistoryStep[]>([])
+  // The deck and captions as of the latest edit, also before React has drawn them (edits can follow fast)
+  const deckNow = useRef<PlayerDeck | null>(null)
+  const captionsNow = useRef<CaptionFile | null>(null)
+  const editQueue = useRef<Promise<unknown>>(Promise.resolve())
+  /** counts changes after which the slide on screen is another one: its sounds and videos start over */
+  const [slideSeq, setSlideSeq] = useState(0)
   const [unsaved, setUnsaved] = useState(false)
   const [saving, setSaving] = useState('')
   const [qr, setQr] = useState(false)
@@ -116,6 +145,7 @@ function Presenter() {
   const loadCaptions = useCallback(async (file: File, d: PlayerDeck | null) => {
     try {
       const c = parseCaptionFile(await file.text())
+      captionsNow.current = c
       setCaptions(c)
       const bad = d ? mismatchedSlides(c, (no) => d.slides[no - 1]?.title) : []
       setCaptionWarn(
@@ -124,6 +154,7 @@ function Presenter() {
           : '',
       )
     } catch (e) {
+      captionsNow.current = null
       setCaptions(null)
       setCaptionWarn(`자막 파일을 읽지 못했습니다: ${(e as Error).message}`)
     }
@@ -143,6 +174,11 @@ function Presenter() {
         const { deck: d, source: src } = await loadDeck(pptx, setProgress)
         source.current = src
         setUnsaved(false)
+        undoStack.current = []
+        redoStack.current = []
+        deckNow.current = d
+        setSelected(null)
+        setSlideSeq((n) => n + 1)
         setProgress('그림 준비 중…')
         setImages(await preloadImages(document, imageUrls(d.slides)))
         window.worshipPlayer = { deck: d }
@@ -202,6 +238,7 @@ function Presenter() {
     [index],
   )
 
+  const editKey = useRef<(e: KeyboardEvent) => boolean>(() => false)
   const handleKey = useCallback(
     (key: string) => {
       if (NEXT_KEYS.has(key)) {
@@ -215,6 +252,7 @@ function Presenter() {
       else if (key === 'End' && deck) go(deck.slides.length - 1)
       else if (key === 'b' || key === 'B' || key === '.') setBlack((b) => !b)
       else if (key === 'q' || key === 'Q') setQr((v) => !v)
+      else if (key === 'm' || key === 'M') bgmToggle.current()
       else if (key === 't' || key === 'T') setTranslate((t) => !t)
       else if (key === '+' || key === '=') setCapScale((v) => Math.min(2, Math.round((v + 0.1) * 10) / 10))
       else if (key === '-' || key === '_') setCapScale((v) => Math.max(0.6, Math.round((v - 0.1) * 10) / 10))
@@ -237,6 +275,11 @@ function Presenter() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const typing = ['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName)
+      if (editing && !typing && editKey.current(e)) {
+        e.preventDefault()
+        return
+      }
       if (e.metaKey || e.ctrlKey || e.altKey || ['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement).tagName)) return
       e.preventDefault()
       handleKey(e.key)
@@ -248,7 +291,7 @@ function Presenter() {
       else if (ev.data.type === 'video-status') setVideoStatus(ev.data)
     }
     return () => window.removeEventListener('keydown', onKey)
-  }, [handleKey, channel, show])
+  }, [handleKey, channel, show, editing])
 
   // Projector follows the presenter
   useEffect(() => {
@@ -316,7 +359,22 @@ function Presenter() {
       a.currentTime = 0
       void a.play().then(() => setPlaying(clip.url)).catch(() => {})
     }
-  }, [deck, index])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slideSeq, index])
+
+  // A sound deleted from the slide while it plays stops
+  useEffect(() => {
+    if (playing && !deck?.slides[index]?.audio.some((c) => c.url === playing)) {
+      audio.current.get(playing)?.pause()
+      setPlaying(null)
+    }
+  }, [deck, index, playing])
+
+  // Background music: its own player, untouched by slide changes
+  const bgm = useBgm(playing !== null || !!videoStatus?.playing)
+  const bgmInput = useRef<HTMLInputElement>(null)
+  const bgmToggle = useRef(() => {})
+  bgmToggle.current = bgm.toggle
 
   // Sound of a video: the picture plays muted in the projector window; this window plays the same file's
   // sound in step with it (browsers only allow sound in a window the operator has clicked, and that is this one)
@@ -432,6 +490,12 @@ function Presenter() {
     return () => window.clearInterval(t)
   }, [])
 
+  // Another slide, or editing closed: nothing stays selected
+  useEffect(() => setSelected(null), [index])
+  useEffect(() => {
+    if (!editing) setSelected(null)
+  }, [editing])
+
   const [mainRef, mainBox] = useBox()
   const [sideRef, sideBox] = useBox()
   const stripRef = useRef<HTMLDivElement>(null)
@@ -439,23 +503,68 @@ function Presenter() {
     stripRef.current?.querySelector(`[data-i="${index}"]`)?.scrollIntoView({ block: 'nearest', inline: 'center' })
   }, [index])
 
-  const edit = async (op: EditOp) => {
-    if (!deck || !source.current) return
-    const r = applyEdit(source.current, deck, op)
-    if (!r) return
-    const known = new Set(images.keys())
-    const fresh = [...imageUrls(r.deck.slides)].filter((u) => !known.has(u))
+  /** Puts a changed deck on both windows. */
+  const showDeck = async (d: PlayerDeck, c: CaptionFile | null, to: number, otherSlide: boolean) => {
+    const fresh = [...imageUrls(d.slides)].filter((u) => !images.has(u))
     if (fresh.length) {
       const more = await preloadImages(document, fresh)
       setImages((cur) => new Map([...cur, ...more]))
     }
-    window.worshipPlayer = { deck: r.deck }
-    setDeck(r.deck)
-    setCaptions((c) => (c ? remapCaptionFile(c, r.newToOld) : c))
-    setIndex(r.index)
+    window.worshipPlayer = { deck: d }
+    setDeck(d)
+    if (c !== captions) setCaptions(c)
+    setIndex(to)
+    if (otherSlide) setSlideSeq((n) => n + 1)
     setUnsaved(true)
     channel.postMessage({ type: 'deck' } satisfies ShowMessage)
   }
+  /** One after another: a second edit waits until the first is on screen. */
+  const queued = (run: () => Promise<void>) => {
+    const next = editQueue.current.then(run).catch((e: Error) => setProgress(`고치지 못했습니다: ${e.message}`))
+    editQueue.current = next
+    return next
+  }
+
+  const edit = (op: EditOp) =>
+    queued(async () => {
+      const d = deckNow.current
+      if (!d || !source.current) return
+      const otherSlide = SLIDE_OPS.has(op.kind)
+      const captionsBefore = otherSlide ? captionsNow.current : undefined
+      const r = applyEdit(source.current, d, op)
+      if (!r) return
+      undoStack.current = [...undoStack.current, { file: r.before, deck: d, captions: captionsBefore, index: op.index, back: r.index }].slice(-HISTORY_MAX)
+      redoStack.current = []
+      deckNow.current = r.deck
+      if (otherSlide) {
+        setSelected(null)
+        if (captionsNow.current) captionsNow.current = remapCaptionFile(captionsNow.current, r.newToOld)
+      } else if (r.added) setSelected(r.added)
+      else if (op.kind === 'deleteElement') setSelected(null)
+      await showDeck(r.deck, captionsNow.current, r.index, otherSlide)
+    })
+
+  /** 실행 취소 / 다시 실행 */
+  const travel = (from: typeof undoStack, to: typeof undoStack) =>
+    queued(async () => {
+      const src = source.current
+      const d = deckNow.current
+      const step = from.current.at(-1)
+      if (!src || !d || !step) return
+      from.current = from.current.slice(0, -1)
+      const otherSlide = step.captions !== undefined
+      to.current = [
+        ...to.current,
+        { file: takeSnapshot(src), deck: d, captions: otherSlide ? captionsNow.current : undefined, index: step.back, back: step.index },
+      ]
+      restoreSnapshot(src, step.file)
+      deckNow.current = step.deck
+      if (step.captions !== undefined) captionsNow.current = step.captions
+      setSelected(null)
+      await showDeck(step.deck, captionsNow.current, step.index, otherSlide)
+    })
+  const undo = () => void travel(undoStack, redoStack)
+  const redo = () => void travel(redoStack, undoStack)
 
   // Insert menu: pick a file, read it, add it to the slide on screen
   const imageInput = useRef<HTMLInputElement>(null)
@@ -480,13 +589,18 @@ function Presenter() {
       setProgress(`넣지 못했습니다: ${(e as Error).message}`)
     }
   }
-  const insertText = () => {
-    const text = window.prompt('글상자에 넣을 글 (줄을 바꾸려면 여러 줄로 입력하세요)')
-    if (text) {
-      setEditing(true)
-      void edit({ kind: 'addText', index, text })
-    }
+  const insertText = async () => {
+    setEditing(true)
+    await edit({ kind: 'addText', index, text: '글을 입력하세요' })
+    focusWords()
   }
+  /** Cursor into the words of the selected element (the text area in the side panel). */
+  const focusWords = () =>
+    window.setTimeout(() => {
+      const t = document.querySelector<HTMLTextAreaElement>('.box-editor.current textarea')
+      t?.focus()
+      t?.select()
+    }, 60)
 
   // Saved files get plain English names: some browsers replace a Korean download name with "download"
   const baseName = (() => {
@@ -539,6 +653,44 @@ function Presenter() {
   const boxes = editing && source.current ? textBoxes(source.current, index) : []
   const aspect = slide.render.widthPx / slide.render.heightPx
   const items = editing && source.current ? slideItems(source.current, index) : []
+  const sel = items.find((it) => it.id === selected)
+  const deckSize = source.current?.opened.deck.size ?? { cx: 1, cy: 1 }
+  const center = (axis: 'x' | 'y') => {
+    if (!sel) return
+    const box = { ...sel.box }
+    if (axis === 'x') box.x = (deckSize.cx - box.cx) / 2
+    else box.y = (deckSize.cy - box.cy) / 2
+    void edit({ kind: 'transform', index, elementId: sel.id, box })
+  }
+  const format = (f: TextFormat) => sel && void edit({ kind: 'format', index, elementId: sel.id, format: f })
+  const removeSelected = () => sel && void edit({ kind: 'deleteElement', index, elementId: sel.id })
+  // Keys while editing; anything not handled here keeps its usual meaning (slides move with → as always)
+  editKey.current = (e) => {
+    const k = e.key.toLowerCase()
+    if ((e.metaKey || e.ctrlKey) && !e.altKey) {
+      if (k === 'z') (e.shiftKey ? redo : undo)()
+      else if (k === 'y') redo()
+      else if (k === 's') void savePptxFile()
+      else if (sel?.text && k === 'b') format({ bold: !sel.bold })
+      else if (sel?.text && k === 'i') format({ italic: !sel.italic })
+      else if (sel?.text && k === 'u') format({ underline: !sel.underline })
+      else return false
+      return true
+    }
+    if (!sel || e.altKey) return false
+    if (e.key === 'Escape') setSelected(null)
+    else if (e.key === 'Delete' || e.key === 'Backspace') removeSelected()
+    else if (e.key.startsWith('Arrow')) {
+      const d = deckSize.cx * (e.shiftKey ? 0.02 : 0.004)
+      const box = { ...sel.box }
+      if (e.key === 'ArrowLeft') box.x -= d
+      else if (e.key === 'ArrowRight') box.x += d
+      else if (e.key === 'ArrowUp') box.y -= d
+      else box.y += d
+      void edit({ kind: 'transform', index, elementId: sel.id, box })
+    } else return false
+    return true
+  }
   const menus: Menu[] = [
     {
       title: '파일',
@@ -548,6 +700,16 @@ function Presenter() {
         { label: '자막 파일 저장 (.json)', onClick: saveCaptionFile, disabled: !captions },
         { separator: true },
         { label: '휴대폰 연결', onClick: openConnect },
+      ],
+    },
+    {
+      title: '편집',
+      items: [
+        { label: '실행 취소', onClick: undo, disabled: !undoStack.current.length, hint: '⌘Z' },
+        { label: '다시 실행', onClick: redo, disabled: !redoStack.current.length, hint: '⇧⌘Z' },
+        { separator: true },
+        { label: '고른 요소 삭제', onClick: () => removeSelected(), disabled: !sel, hint: 'Delete' },
+        { label: editing ? '편집 끝내기' : '편집 시작', onClick: () => setEditing((v) => !v) },
       ],
     },
     {
@@ -565,7 +727,9 @@ function Presenter() {
     {
       title: '삽입',
       items: [
-        { label: '글상자…', onClick: insertText },
+        { label: '글상자', onClick: () => void insertText() },
+        ...SHAPES.map((s) => ({ label: `도형: ${s.label}`, onClick: () => { setEditing(true); void edit({ kind: 'addShape', index, shape: s.kind }) } })),
+        { separator: true as const },
         { label: '그림 (png·jpg 등)…', onClick: () => imageInput.current?.click() },
         { label: '음악·효과음 (mp3·m4a·wav)…', onClick: () => audioInput.current?.click(), title: '이 슬라이드에 들어 있는 소리. 오른쪽의 ▶ 음악 재생으로 틉니다' },
         { label: '영상 (mp4·mov)…', onClick: () => videoInput.current?.click() },
@@ -574,8 +738,27 @@ function Presenter() {
     {
       title: '서식',
       items: [
-        { label: '이 슬라이드의 요소 목록 (삭제·색)…', onClick: () => setEditing(true), checked: editing },
-        { label: '글 고치기 (글상자)…', onClick: () => setEditing(true) },
+        ...(!sel ? [{ label: editing ? '(슬라이드에서 요소를 먼저 누르세요)' : '(편집을 켜고 요소를 누르세요)', onClick: () => setEditing(true), disabled: editing }, { separator: true as const }] : []),
+        { label: '굵게', onClick: () => format({ bold: !sel?.bold }), disabled: !sel?.text, checked: !!sel?.bold, hint: '⌘B' },
+        { label: '기울임', onClick: () => format({ italic: !sel?.italic }), disabled: !sel?.text, checked: !!sel?.italic, hint: '⌘I' },
+        { label: '밑줄', onClick: () => format({ underline: !sel?.underline }), disabled: !sel?.text, checked: !!sel?.underline, hint: '⌘U' },
+        { separator: true },
+        { label: '글자 크게', onClick: () => format({ scale: 1.1 }), disabled: !sel?.text },
+        { label: '글자 작게', onClick: () => format({ scale: 1 / 1.1 }), disabled: !sel?.text },
+        { separator: true },
+        ...(['left', 'center', 'right'] as const).map((a) => ({
+          label: `${a === 'left' ? '왼쪽' : a === 'center' ? '가운데' : '오른쪽'} 맞춤`, onClick: () => format({ align: a }),
+          disabled: !sel?.text, checked: sel?.text ? sel.align === a : false,
+        })),
+      ],
+    },
+    {
+      title: '배경음악',
+      items: [
+        { label: '음악 파일 고르기… (여러 곡 가능)', onClick: () => bgmInput.current?.click(), title: '슬라이드를 넘겨도 계속 흐르는 음악. PPT 파일에는 저장되지 않습니다' },
+        { label: bgm.on ? '멈추기' : '재생', onClick: bgm.toggle, disabled: !bgm.count, hint: 'M' },
+        { label: '다음 곡', onClick: bgm.next, disabled: bgm.count < 2 },
+        { label: '배경음악 빼기', onClick: bgm.clear, disabled: !bgm.count },
       ],
     },
     {
@@ -595,7 +778,7 @@ function Presenter() {
         <span className="ver" title="프로그램 버전 (변경 내역: CHANGELOG.md)">v{APP_VERSION}</span>
         <span className="file">{deck.name}</span>
         <button onClick={() => void openAudience()}>{audienceOpen ? '청중 화면 닫기' : '청중 화면 열기'}</button>
-        <button className={editing ? 'lang on' : ''} onClick={() => setEditing((v) => !v)} title="슬라이드 삭제·복제·순서·숨기기, 글자 고치기">
+        <button className={editing ? 'lang on' : ''} onClick={() => setEditing((v) => !v)} title="요소 옮기기·크기·서식, 글 고치기, 슬라이드 삭제·복제·순서">
           {editing ? '편집 끝' : '편집'}
         </button>
         {unsaved && (
@@ -675,14 +858,33 @@ function Presenter() {
       </header>
       <MenuBar menus={menus} />
       <input ref={openInput} type="file" accept=".pptx,.json" multiple hidden onChange={(e) => { void open([...(e.target.files ?? [])]); e.target.value = '' }} />
+      <input ref={bgmInput} type="file" accept="audio/mpeg,audio/mp4,audio/wav,.mp3,.m4a,.wav" multiple hidden onChange={(e) => { bgm.pick([...(e.target.files ?? [])]); e.target.value = '' }} />
       <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" hidden onChange={(e) => { void insertFile(e.target.files?.[0], 'image'); e.target.value = '' }} />
       <input ref={audioInput} type="file" accept="audio/mpeg,audio/mp4,audio/wav,.mp3,.m4a,.wav" hidden onChange={(e) => { void insertFile(e.target.files?.[0], 'audio'); e.target.value = '' }} />
       <input ref={videoInput} type="file" accept="video/mp4,video/quicktime,.mp4,.mov" hidden onChange={(e) => { void insertFile(e.target.files?.[0], 'video'); e.target.value = '' }} />
       <main>
         <div className="current" ref={mainRef}>
-          <SlideThumb slide={slide.render} images={images} width={fit(mainBox, aspect)} />
+          {editing && source.current ? (
+            <SlideEditor
+              source={source.current} index={index} render={slide.render} images={images} width={fit(mainBox, aspect)}
+              items={items} selected={selected} onSelect={setSelected}
+              onBox={(id, box) => void edit({ kind: 'transform', index, elementId: id, box })}
+              onEditText={(id) => { setSelected(id); focusWords() }}
+            />
+          ) : (
+            <SlideThumb slide={slide.render} images={images} width={fit(mainBox, aspect)} />
+          )}
         </div>
         <aside ref={sideRef} className={editing ? 'editing' : ''}>
+          {bgm.count > 0 && (
+            <div className="bgm">
+              <button className={bgm.on ? 'on' : ''} onClick={bgm.toggle} title="M 키">{bgm.on ? '■' : '▶'} 배경음악</button>
+              <span className="name" title={bgm.name}>{bgm.resting ? '(슬라이드 소리가 나는 동안 쉼) ' : ''}{bgm.name}</span>
+              <input type="range" min={0} max={1} step={0.05} value={bgm.volume} title="배경음악 음량"
+                onChange={(e) => bgm.setVolume(Number(e.target.value))} onPointerUp={(e) => e.currentTarget.blur()} />
+            </div>
+          )}
+          {bgm.error && <div className="warn">{bgm.error}</div>}
           <div className="label">다음</div>
           {nextSlide ? (
             <SlideThumb slide={nextSlide.render} images={images} width={fit({ w: sideBox.w, h: sideBox.h * 0.4 }, aspect)} />
@@ -732,27 +934,34 @@ function Presenter() {
                 <button onClick={() => void edit({ kind: 'move', index, to: index + 1 })} disabled={index === deck.slides.length - 1}>뒤로 ▶</button>
                 <button onClick={() => void edit({ kind: 'hide', index, hidden: !slide.hidden })}>{slide.hidden ? '보이기' : '숨기기'}</button>
               </div>
-              <div className="label">이 슬라이드의 요소</div>
-              <div className="item-list">
-                {items.length === 0 && <div className="hint">(요소 없음)</div>}
-                {items.map((it) => (
-                  <div className="item-row" key={it.id}>
-                    <span className="name" title={it.label}>{it.label}</span>
-                    {it.text && (
-                      <input type="color" defaultValue="#ffffff" title="글자 색" onChange={(e) => void edit({ kind: 'textColor', index, elementId: it.id, color: e.target.value.toUpperCase() })} />
-                    )}
-                    {it.fill && (
-                      <input type="color" defaultValue="#000000" title="채우기 색" onChange={(e) => void edit({ kind: 'fill', index, elementId: it.id, color: e.target.value.toUpperCase() })} />
-                    )}
-                    <button title="이 요소 삭제" onClick={() => void edit({ kind: 'deleteElement', index, elementId: it.id })}>삭제</button>
-                  </div>
-                ))}
+              <div className="edit-buttons">
+                <button onClick={undo} disabled={!undoStack.current.length}>↶ 실행 취소</button>
+                <button onClick={redo} disabled={!redoStack.current.length}>↷ 다시 실행</button>
               </div>
-              {boxes.length === 0 && <div className="hint">이 슬라이드에는 고칠 수 있는 글 상자가 없습니다 (그림·표·그룹 안의 글은 안 됨).</div>}
-              {boxes.map((b) => (
-                <BoxEditor key={`${index}:${b.id}:${b.lines.join('\n')}`} lines={b.lines}
+              {sel ? (
+                <FormatPanel
+                  key={`${index}:${sel.id}`} item={sel} onFormat={format}
+                  onFill={(color) => void edit({ kind: 'fill', index, elementId: sel.id, color })}
+                  onOrder={(dir) => void edit({ kind: 'order', index, elementId: sel.id, dir })}
+                  onCenter={center} onDelete={removeSelected}
+                />
+              ) : (
+                <div className="hint">슬라이드에서 요소를 누르면 옮기기·크기·서식을 바꿀 수 있습니다. 글은 두 번 눌러 고칩니다.</div>
+              )}
+              {boxes.filter((b) => !sel || b.id === sel.id).map((b) => (
+                <BoxEditor key={`${index}:${b.id}:${b.lines.join('\n')}`} current={b.id === sel?.id} lines={b.lines}
                   onApply={(lines) => void edit({ kind: 'text', index, elementId: b.id, lines })} />
               ))}
+              {boxes.length === 0 && <div className="hint">이 슬라이드에는 고칠 수 있는 글 상자가 없습니다 (그림·표·그룹 안의 글은 안 됨).</div>}
+              <div className="label">이 슬라이드의 요소 (위가 맨 앞)</div>
+              <div className="item-list">
+                {items.length === 0 && <div className="hint">(요소 없음)</div>}
+                {[...items].reverse().map((it) => (
+                  <button className={it.id === selected ? 'item-row on' : 'item-row'} key={it.id} title={it.label} onClick={() => setSelected(it.id)}>
+                    {it.label}
+                  </button>
+                ))}
+              </div>
               <div className="edit-buttons">
                 <button onClick={() => void savePptxFile()}>PPT 저장 (.pptx)</button>
                 <button onClick={saveCaptionFile} disabled={!captions} title="슬라이드 번호가 바뀐 자막 파일">자막 파일 저장</button>
@@ -770,7 +979,7 @@ function Presenter() {
                 ? lastCaption.map((l, i) => <div key={i}>{l.text}</div>)
                 : '(아직 없음)'}
           </div>
-          <div className="keys">→ / ← 넘기기 · T 번역 켜기/끄기 · B 화면 가림 · Q 통역 QR · −/+ 자막 글씨 · [ / ] 자막 위치 · Home/End 처음/끝</div>
+          <div className="keys">→ / ← 넘기기 · T 번역 켜기/끄기 · B 화면 가림 · M 배경음악 · Q 통역 QR · −/+ 자막 글씨 · [ / ] 자막 위치 · Home/End 처음/끝</div>
         </aside>
       </main>
       <div className="strip" ref={stripRef}>
@@ -799,11 +1008,11 @@ function Presenter() {
 }
 
 /** One text box's words: edited in a text area, written to the slide with 적용. */
-function BoxEditor({ lines, onApply }: { lines: string[]; onApply: (lines: string[]) => void }) {
+function BoxEditor({ lines, current, onApply }: { lines: string[]; current: boolean; onApply: (lines: string[]) => void }) {
   const [text, setText] = useState(lines.join('\n'))
   const changed = text !== lines.join('\n')
   return (
-    <div className="box-editor">
+    <div className={current ? 'box-editor current' : 'box-editor'}>
       <textarea value={text} rows={Math.min(8, Math.max(2, text.split('\n').length))} onChange={(e) => setText(e.target.value)} />
       <div className="edit-buttons">
         <button disabled={!changed} onClick={() => onApply(text.split('\n'))}>적용</button>
