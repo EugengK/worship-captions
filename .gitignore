@@ -12,3 +12,4 @@ player/.ieum/
 *.pptx
 hub/certs/
 private/
+.last-show
