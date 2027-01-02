@@ -13,6 +13,7 @@ EN = [{"lang": "en", "text": "Hello"}, {"lang": "th", "text": "สวัสด�
 def test_lines():
     assert parse_slide_line("SLIDE 12 123\n") == ("slide", 12, 123)
     assert parse_slide_line("IDLE") == ("idle", 0, 0)
+    assert parse_slide_line("NODOC") == ("nodoc", 0, 0)
     assert parse_slide_line("ERROR -1743 Not authorized")[0] == "error"
     assert parse_slide_line("something else") is None
 

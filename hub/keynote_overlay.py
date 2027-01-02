@@ -36,11 +36,14 @@ SHIELDING_LEVEL = 2147483628
 # started again, so a copy left behind by a crash never stays for long. It only runs while Keynote
 # does: macOS asks for permission at the first "tell", and that needs Keynote to be open.
 WATCH_SCRIPT = '''
+set failed to 0
 repeat 600 times
   try
     if application "@APP@" is running then
       tell application "@APP@"
-        if playing then
+        if (count of documents) is 0 then
+          log "NODOC"
+        else if playing then
           set d to front document
           set s to current slide of d
           log "SLIDE " & (slide number of s) & " " & (count of slides of d)
@@ -51,8 +54,11 @@ repeat 600 times
     else
       log "OFF"
     end if
+    set failed to 0
   on error msg number n
     log "ERROR " & n & " " & msg
+    set failed to failed + 1
+    if failed > 10 then return
   end try
   delay 0.3
 end repeat
@@ -328,7 +334,12 @@ def run_app(args, show):
         if not status.get("said") and kind != "off":
             status["said"] = True
             print("  ✔ 키노트와 연결됨 (권한 문제 없음)", flush=True)
-        status["keynote"] = {"idle": "키노트가 재생 중이 아님", "off": "키노트를 먼저 열어 주세요"}.get(kind, "")
+        if kind == "nodoc":
+            print("  키노트에 열린 파일이 없습니다 → 키노트에서 예배 파일을 열어 주세요.", flush=True)
+        elif kind == "idle" and not show.slide:
+            print("  키노트 파일이 열려 있습니다 → 이제 재생하세요.", flush=True)
+        status["keynote"] = {"idle": "키노트가 재생 중이 아님", "nodoc": "키노트에서 예배 파일을 열어 주세요",
+                             "off": "키노트를 먼저 열어 주세요"}.get(kind, "")
         if show.go(no, total, now):
             what = "실시간 번역 켜짐" if show.live else "준비된 자막" if show.fixed else "번역 꺼짐"
             print(f"  키노트 슬라이드 {no} / {total}  {'' if args.test else what}" if no
