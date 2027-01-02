@@ -7,7 +7,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { SlideThumb } from 'ieum-slides/SlideThumb'
 import { imageUrls, loadDeck, preloadImages, type DeckSource, type PlayerDeck } from './deck'
-import { applyEdit, download, savedPptx, textBoxes, type EditOp } from './edit'
+import { applyEdit, download, posterPng, savedPptx, slideItems, textBoxes, type EditOp } from './edit'
+import { MenuBar, type Menu } from './MenuBar'
 import {
   captionFileJson, liveTranslation, mismatchedSlides, parseCaptionFile, remapCaptionFile, translationStates, type CaptionFile,
 } from './markers'
@@ -456,6 +457,37 @@ function Presenter() {
     channel.postMessage({ type: 'deck' } satisfies ShowMessage)
   }
 
+  // Insert menu: pick a file, read it, add it to the slide on screen
+  const imageInput = useRef<HTMLInputElement>(null)
+  const audioInput = useRef<HTMLInputElement>(null)
+  const videoInput = useRef<HTMLInputElement>(null)
+  const openInput = useRef<HTMLInputElement>(null)
+  const insertFile = async (file: File | undefined, media: 'image' | 'audio' | 'video') => {
+    if (!file || !deck) return
+    const ext = (file.name.split('.').pop() ?? '').toLowerCase()
+    const bytes = new Uint8Array(await file.arrayBuffer())
+    setEditing(true)
+    setProgress('넣는 중…')
+    try {
+      if (media === 'image') {
+        const bmp = await createImageBitmap(file)
+        await edit({ kind: 'addImage', index, bytes, ext, w: bmp.width, h: bmp.height, name: file.name })
+      } else {
+        await edit({ kind: 'addMedia', index, media, bytes, ext, name: file.name, poster: await posterPng(media, file) })
+      }
+      setProgress('')
+    } catch (e) {
+      setProgress(`넣지 못했습니다: ${(e as Error).message}`)
+    }
+  }
+  const insertText = () => {
+    const text = window.prompt('글상자에 넣을 글 (줄을 바꾸려면 여러 줄로 입력하세요)')
+    if (text) {
+      setEditing(true)
+      void edit({ kind: 'addText', index, text })
+    }
+  }
+
   // Saved files get plain English names: some browsers replace a Korean download name with "download"
   const baseName = (() => {
     const own = (deck?.name ?? '').replace(/\.pptx$/i, '').replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '')
@@ -506,6 +538,56 @@ function Presenter() {
   const nextSlide = nextIndex > index ? deck.slides[nextIndex] : undefined
   const boxes = editing && source.current ? textBoxes(source.current, index) : []
   const aspect = slide.render.widthPx / slide.render.heightPx
+  const items = editing && source.current ? slideItems(source.current, index) : []
+  const menus: Menu[] = [
+    {
+      title: '파일',
+      items: [
+        { label: '다른 PPT 열기…', onClick: () => openInput.current?.click() },
+        { label: 'PPT 저장 (.pptx)', onClick: () => void savePptxFile(), hint: unsaved ? '● 저장 안 됨' : '' },
+        { label: '자막 파일 저장 (.json)', onClick: saveCaptionFile, disabled: !captions },
+        { separator: true },
+        { label: '휴대폰 연결', onClick: openConnect },
+      ],
+    },
+    {
+      title: '슬라이드',
+      items: [
+        { label: '새 슬라이드 (이 슬라이드 뒤에)', onClick: () => { setEditing(true); void edit({ kind: 'newSlide', index }) } },
+        { label: '복제', onClick: () => void edit({ kind: 'duplicate', index }) },
+        { label: '삭제', onClick: () => window.confirm(`${index + 1}번 슬라이드를 지울까요? (원본 파일은 그대로입니다)`) && void edit({ kind: 'delete', index }), disabled: deck.slides.length <= 1 },
+        { separator: true },
+        { label: '앞으로 옮기기', onClick: () => void edit({ kind: 'move', index, to: index - 1 }), disabled: index === 0 },
+        { label: '뒤로 옮기기', onClick: () => void edit({ kind: 'move', index, to: index + 1 }), disabled: index === deck.slides.length - 1 },
+        { label: slide.hidden ? '숨기기 해제' : '숨기기', onClick: () => void edit({ kind: 'hide', index, hidden: !slide.hidden }) },
+      ],
+    },
+    {
+      title: '삽입',
+      items: [
+        { label: '글상자…', onClick: insertText },
+        { label: '그림 (png·jpg 등)…', onClick: () => imageInput.current?.click() },
+        { label: '음악·효과음 (mp3·m4a·wav)…', onClick: () => audioInput.current?.click(), title: '이 슬라이드에 들어 있는 소리. 오른쪽의 ▶ 음악 재생으로 틉니다' },
+        { label: '영상 (mp4·mov)…', onClick: () => videoInput.current?.click() },
+      ],
+    },
+    {
+      title: '서식',
+      items: [
+        { label: '이 슬라이드의 요소 목록 (삭제·색)…', onClick: () => setEditing(true), checked: editing },
+        { label: '글 고치기 (글상자)…', onClick: () => setEditing(true) },
+      ],
+    },
+    {
+      title: '보기',
+      items: [
+        ...CAPTION_LAYOUTS.map((l) => ({ label: `자막 배치: ${l.label}`, onClick: () => setCapLayout(l.id), checked: capLayout === l.id, title: l.hint })),
+        { separator: true as const },
+        { label: fixedEnOnly ? '준비된 자막: 영어만 (누르면 모든 언어)' : '준비된 자막: 모든 언어 (누르면 영어만)', onClick: () => setFixedEnOnly((v) => !v) },
+        { label: editing ? '편집 패널 닫기' : '편집 패널 열기', onClick: () => setEditing((v) => !v) },
+      ],
+    },
+  ]
   return (
     <div className="presenter">
       <header>
@@ -591,6 +673,11 @@ function Presenter() {
           {index + 1} / {deck.slides.length}
         </span>
       </header>
+      <MenuBar menus={menus} />
+      <input ref={openInput} type="file" accept=".pptx,.json" multiple hidden onChange={(e) => { void open([...(e.target.files ?? [])]); e.target.value = '' }} />
+      <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" hidden onChange={(e) => { void insertFile(e.target.files?.[0], 'image'); e.target.value = '' }} />
+      <input ref={audioInput} type="file" accept="audio/mpeg,audio/mp4,audio/wav,.mp3,.m4a,.wav" hidden onChange={(e) => { void insertFile(e.target.files?.[0], 'audio'); e.target.value = '' }} />
+      <input ref={videoInput} type="file" accept="video/mp4,video/quicktime,.mp4,.mov" hidden onChange={(e) => { void insertFile(e.target.files?.[0], 'video'); e.target.value = '' }} />
       <main>
         <div className="current" ref={mainRef}>
           <SlideThumb slide={slide.render} images={images} width={fit(mainBox, aspect)} />
@@ -644,6 +731,22 @@ function Presenter() {
                 <button onClick={() => void edit({ kind: 'move', index, to: index - 1 })} disabled={index === 0}>◀ 앞으로</button>
                 <button onClick={() => void edit({ kind: 'move', index, to: index + 1 })} disabled={index === deck.slides.length - 1}>뒤로 ▶</button>
                 <button onClick={() => void edit({ kind: 'hide', index, hidden: !slide.hidden })}>{slide.hidden ? '보이기' : '숨기기'}</button>
+              </div>
+              <div className="label">이 슬라이드의 요소</div>
+              <div className="item-list">
+                {items.length === 0 && <div className="hint">(요소 없음)</div>}
+                {items.map((it) => (
+                  <div className="item-row" key={it.id}>
+                    <span className="name" title={it.label}>{it.label}</span>
+                    {it.text && (
+                      <input type="color" defaultValue="#ffffff" title="글자 색" onChange={(e) => void edit({ kind: 'textColor', index, elementId: it.id, color: e.target.value.toUpperCase() })} />
+                    )}
+                    {it.fill && (
+                      <input type="color" defaultValue="#000000" title="채우기 색" onChange={(e) => void edit({ kind: 'fill', index, elementId: it.id, color: e.target.value.toUpperCase() })} />
+                    )}
+                    <button title="이 요소 삭제" onClick={() => void edit({ kind: 'deleteElement', index, elementId: it.id })}>삭제</button>
+                  </div>
+                ))}
               </div>
               {boxes.length === 0 && <div className="hint">이 슬라이드에는 고칠 수 있는 글 상자가 없습니다 (그림·표·그룹 안의 글은 안 됨).</div>}
               {boxes.map((b) => (

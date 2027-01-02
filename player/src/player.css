@@ -41,7 +41,7 @@ button { font: inherit; cursor: pointer; }
 .progress { color: #ffe08a; }
 
 /* Presenter window */
-.presenter { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; }
+.presenter { display: grid; grid-template-rows: auto auto 1fr auto; height: 100vh; }
 .presenter header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 14px; background: #1c1c1c; border-bottom: 1px solid #333; }
 .presenter header .ver { color: #888; font-size: 12px; }
 .presenter header .file { color: #888; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 30vw; }
@@ -101,3 +101,22 @@ button { font: inherit; cursor: pointer; }
 
 .layout-pick { display: inline-flex; align-items: center; gap: 4px; }
 .layout-pick button.on { background: #2f6fde; color: #fff; }
+
+/* Menu bar (파일 · 슬라이드 · 삽입 · 서식 · 보기) */
+.menubar { display: flex; gap: 2px; padding: 2px 10px; background: #242424; border-bottom: 1px solid #333; position: relative; z-index: 20; }
+.menubar .menu { position: relative; }
+.menubar .menu-title { padding: 5px 12px; border: 0; border-radius: 4px; background: transparent; color: #ddd; font-size: 14px; cursor: pointer; }
+.menubar .menu.open .menu-title, .menubar .menu-title:hover { background: #3a3a3a; }
+.menubar .menu-drop { position: absolute; top: 100%; left: 0; min-width: 230px; padding: 4px 0; background: #2b2b2b; border: 1px solid #555; border-radius: 6px; box-shadow: 0 6px 18px rgba(0,0,0,.5); }
+.menubar .menu-drop hr { border: 0; border-top: 1px solid #444; margin: 4px 0; }
+.menubar .menu-item { display: flex; width: 100%; gap: 6px; align-items: center; padding: 6px 12px 6px 6px; border: 0; background: transparent; color: #eee; font-size: 14px; text-align: left; cursor: pointer; white-space: nowrap; }
+.menubar .menu-item:hover:not(:disabled) { background: #2f6fde; }
+.menubar .menu-item:disabled { color: #777; cursor: default; }
+.menubar .menu-item .check { width: 16px; text-align: center; }
+.menubar .menu-item .lab { flex: 1; }
+.menubar .menu-item .hint { color: #999; font-size: 12px; margin-left: 16px; }
+.presenter .item-list { display: flex; flex-direction: column; gap: 4px; }
+.presenter .item-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border: 1px solid #333; border-radius: 6px; background: #20242c; font-size: 13px; }
+.presenter .item-row .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.presenter .item-row input[type=color] { width: 28px; height: 24px; padding: 0; border: 1px solid #555; background: none; }
+.presenter .item-row button { padding: 3px 8px; border-radius: 6px; border: 1px solid #555; background: #2a2a2a; color: #eee; }
