@@ -320,6 +320,8 @@ def run_app(args, show):
                 status["keynote"] = "키노트를 읽을 권한이 없음 (터미널 안내 참고)"
                 print("⚠ 키노트를 읽을 권한이 없습니다. 시스템 설정(환경설정) → 개인 정보 보호 → 자동화 → "
                       "터미널 → Keynote를 켜고 다시 실행하세요.", flush=True)
+            elif line.split()[1:2] == ["-1700"]:  # no slide number yet: seen on a real Mac as the show starts
+                print("  (슬라이드쇼가 시작되는 중…)", flush=True)
             else:
                 print(f"  (키노트 응답: {line})", flush=True)
             return

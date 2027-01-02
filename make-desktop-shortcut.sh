@@ -4,6 +4,7 @@
 #   bash ~/worship-captions/make-desktop-shortcut.sh                # 휴대폰 마이크 (교회 MacBook Air)
 #   bash ~/worship-captions/make-desktop-shortcut.sh worship        # 맥에 꽂은 마이크(핀마이크 수신기)
 #   bash ~/worship-captions/make-desktop-shortcut.sh keynote-phone  # 키노트로 발표 + 휴대폰 마이크 (keynote = 맥 마이크)
+#   bash ~/worship-captions/make-desktop-shortcut.sh keynote-test   # 키노트 위에 자막이 뜨는지만 시험 (비용 없음)
 #
 # 만들어지는 것 (바탕화면):
 #   - "예배 시작.command"  : 더블클릭하면 터미널이 열리고 예배 발표기 + 실시간 번역이 켜짐
@@ -15,7 +16,8 @@ MODE="${1:-worship-phone}"
 case "$MODE" in
   worship|worship-phone) NAME="예배 시작" ;;
   keynote|keynote-phone) NAME="예배 시작 (키노트)" ;;
-  *) echo "모드는 worship, worship-phone, keynote, keynote-phone 중 하나입니다."; exit 1 ;;
+  keynote-test) NAME="키노트 자막 시험" ;;
+  *) echo "모드는 worship, worship-phone, keynote, keynote-phone, keynote-test 중 하나입니다."; exit 1 ;;
 esac
 
 DESK="$HOME/Desktop"
