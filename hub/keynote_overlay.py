@@ -33,63 +33,74 @@ MAX_LANGS = 3
 SHIELDING_LEVEL = 2147483628
 
 # One long-lived osascript prints the slide on screen; it ends by itself after a few minutes and is
-# started again, so a copy left behind by a crash never stays for long.
-# A running check first: "tell" alone would open Keynote.
+# started again, so a copy left behind by a crash never stays for long. It only runs while Keynote
+# does: macOS asks for permission at the first "tell", and that needs Keynote to be open.
 WATCH_SCRIPT = '''
-on run argv
-  set appName to item 1 of argv
-  repeat 600 times
-    try
-      if application appName is running then
-        using terms from application "Keynote"
-          tell application appName
-            if playing then
-              set d to front document
-              set s to current slide of d
-              log "SLIDE " & (slide number of s) & " " & (count of slides of d)
-            else
-              log "IDLE"
-            end if
-          end tell
-        end using terms from
-      else
-        log "OFF"
-      end if
-    on error msg number n
-      log "ERROR " & n & " " & msg
-    end try
-    delay 0.3
-  end repeat
-end run
+repeat 600 times
+  try
+    if application "@APP@" is running then
+      tell application "@APP@"
+        if playing then
+          set d to front document
+          set s to current slide of d
+          log "SLIDE " & (slide number of s) & " " & (count of slides of d)
+        else
+          log "IDLE"
+        end if
+      end tell
+    else
+      log "OFF"
+    end if
+  on error msg number n
+    log "ERROR " & n & " " & msg
+  end try
+  delay 0.3
+end repeat
 '''
 
 
 class KeynoteWatcher(threading.Thread):
-    def __init__(self, out, app="Keynote"):
+    def __init__(self, out):
         super().__init__(daemon=True)
-        self.out, self.app, self.proc, self.stopped = out, app, None, False
+        self.out, self.app, self.proc, self.stopped, self.last = out, None, None, False, None
+
+    def set_app(self, app):
+        """Path of the running Keynote, or None."""
+        if app != self.app:
+            self.app = app
+            self._end()
+
+    def _say(self, line):
+        if line and line != self.last:
+            self.last = line
+            self.out.put(("keynote", line))
 
     def run(self):
-        last = None
         while not self.stopped:
+            app = self.app
+            if not app:
+                self._say("OFF")
+                time.sleep(0.3)
+                continue
+            script = WATCH_SCRIPT.replace("@APP@", app.replace("\\", "\\\\").replace('"', '\\"'))
             # "log" writes to stderr at once (stdout would wait until the script ends)
-            self.proc = subprocess.Popen(["osascript", "-", self.app], stdin=subprocess.PIPE,
+            self.proc = subprocess.Popen(["osascript", "-"], stdin=subprocess.PIPE,
                                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-            self.proc.stdin.write(WATCH_SCRIPT)
+            self.proc.stdin.write(script)
             self.proc.stdin.close()
             for line in self.proc.stderr:
-                line = line.strip()
-                if line and line != last:
-                    last = line
-                    self.out.put(("keynote", line))
+                self._say(line.strip())
             self.proc.wait()
             if not self.stopped:
                 time.sleep(0.5)
 
-    def stop(self):
-        self.stopped = True
+    def _end(self):
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
+
+    def stop(self):
+        self.stopped = True
+        self._end()
 
 
 class HubLink(threading.Thread):
@@ -144,7 +155,7 @@ def run_app(args, show):
         NSApplication, NSApplicationActivationPolicyAccessory, NSBackingStoreBuffered, NSBezierPath, NSColor, NSFont,
         NSFontAttributeName, NSForegroundColorAttributeName, NSGraphicsContext, NSMakeRect, NSMenu, NSMenuItem,
         NSMutableParagraphStyle, NSParagraphStyleAttributeName, NSScreen, NSStatusBar, NSTextAlignmentCenter,
-        NSVariableStatusItemLength, NSView, NSWindow,
+        NSVariableStatusItemLength, NSView, NSWindow, NSWorkspace,
         NSWindowCollectionBehaviorCanJoinAllSpaces, NSWindowCollectionBehaviorFullScreenAuxiliary,
         NSWindowCollectionBehaviorIgnoresCycle, NSWindowCollectionBehaviorStationary, NSWindowStyleMaskBorderless,
     )
@@ -232,9 +243,33 @@ def run_app(args, show):
         return all_[i], i
 
     hub = None
-    watcher = KeynoteWatcher(inbox, args.app)
+    watcher = KeynoteWatcher(inbox)
+    found = {"at": -10.0, "app": None}
+
+    def find_keynote(now):
+        """The Keynote that is open, whatever this version of the program is called."""
+        if now - found["at"] < 1:
+            return
+        found["at"] = now
+        want, app = (args.app or "").lower(), None
+        for a in NSWorkspace.sharedWorkspace().runningApplications():
+            url, ident = a.bundleURL(), str(a.bundleIdentifier() or "").lower()
+            if not url or a.activationPolicy() != 0:  # 0: an ordinary program with windows
+                continue
+            path = str(url.path())
+            name = os.path.basename(path).lower()
+            if want in (name, name[:-4]) if want else "keynote" in name or ident.endswith("keynote"):
+                app = path
+                break
+        if app != found["app"]:
+            found["app"] = app
+            print(f"  키노트 찾음: {app}" if app else "  키노트가 꺼졌습니다.", flush=True)
+            if app:
+                print("  → 허용을 묻는 창이 뜨면 '허용(확인)'을 누르세요.", flush=True)
+            watcher.set_app(app)
+
     drawn = {"key": None, "up": 0.0}
-    status = {"keynote": "키노트 기다리는 중", "hub": False, "warned": False}
+    status = {"keynote": "키노트를 먼저 열어 주세요", "hub": False, "warned": False}
 
     def redraw(now):
         if args.test:
@@ -276,6 +311,7 @@ def run_app(args, show):
     def on_keynote(line, now):
         got = parse_slide_line(line)
         if not got:
+            print(f"⚠ 키노트를 읽지 못했습니다: {line}", flush=True)
             return
         kind, no, total = got
         if kind == "error":
@@ -287,7 +323,10 @@ def run_app(args, show):
             else:
                 print(f"  (키노트 응답: {line})", flush=True)
             return
-        status["keynote"] = {"idle": "키노트가 재생 중이 아님", "off": "키노트가 꺼져 있음"}.get(kind, "")
+        if not status.get("said") and kind != "off":
+            status["said"] = True
+            print("  ✔ 키노트와 연결됨 (권한 문제 없음)", flush=True)
+        status["keynote"] = {"idle": "키노트가 재생 중이 아님", "off": "키노트를 먼저 열어 주세요"}.get(kind, "")
         if show.go(no, total, now):
             what = "실시간 번역 켜짐" if show.live else "준비된 자막" if show.fixed else "번역 꺼짐"
             print(f"  키노트 슬라이드 {no} / {total}  {'' if args.test else what}" if no
@@ -373,6 +412,7 @@ def run_app(args, show):
             traceback.print_exc()
 
     def step(now):
+        find_keynote(now)
         while True:
             try:
                 kind, value = inbox.get_nowait()
@@ -414,7 +454,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--captions", help="prepared captions (.json), by slide number")
     p.add_argument("--langs", default="en")
-    p.add_argument("--app", default="Keynote", help="name of the Keynote program")
+    p.add_argument("--app", default="", help="name of the Keynote program, if it is not found by itself")
     p.add_argument("--test", action="store_true", help="show a test band and print the slide number")
     p.add_argument("--seconds", type=float, default=0, help="stop by itself after this long")
     args = p.parse_args()

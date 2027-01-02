@@ -92,7 +92,7 @@ fi
 
 # 키노트 덮개 자막에만 필요한 부품입니다. 따로 설치하므로 실패해도 평소의 예배 모드에는 영향이 없습니다.
 CAPTIONS="${CAPTIONS:-}"
-OVERLAY_ARGS=(--langs "$LANGS" --app "${KEYNOTE_APP:-Keynote}")
+OVERLAY_ARGS=(--langs "$LANGS" --app "${KEYNOTE_APP:-}")
 case "$MODE" in
   keynote*)
     if [ -n "$CAPTIONS" ]; then
@@ -103,6 +103,7 @@ case "$MODE" in
       echo "키노트 덮개 자막 부품을 설치합니다 (처음 한 번)…"
       .venv/bin/python -m pip install -q --prefer-binary -r hub/requirements-keynote.txt
     fi
+    echo "키노트를 먼저 열어 두세요. 키노트가 열려 있어야 연결되고, 처음 한 번은"
     echo "맥이 '터미널이 Keynote를 제어하려고 합니다'라고 물으면 '허용(확인)'을 누르세요."
     ;;
 esac
