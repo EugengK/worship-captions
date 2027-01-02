@@ -5,6 +5,9 @@
 #   bash start-mac.sh worship-phone     # ★ 예배: 위와 같고, 마이크는 휴대폰 (휴대폰에서 https 주소 열기)
 #   bash start-mac.sh phone-test        # 휴대폰 마이크 연결만 시험 (번역·API 비용 없음)
 #   bash start-mac.sh player-demo       # 예배 발표기 + 데모 자막 (인터넷·API 비용 없음)
+#   bash start-mac.sh keynote-test      # 키노트 덮개 자막 시험 (번역·API 비용 없음, 허브도 안 켬)
+#   bash start-mac.sh keynote-demo      # 키노트 + 데모 자막 (비용 없음). CAPTIONS=자막.json 도 가능
+#   CAPTIONS=자막.json bash start-mac.sh keynote-phone   # 키노트로 발표 + 덮개 자막, 휴대폰 마이크 (keynote = 맥 마이크)
 #   bash start-mac.sh demo              # 1단계: 데모 자막만 (인터넷·API 비용 없음)
 #   bash start-mac.sh file 녹음.wav     # 2단계: 녹음 파일로 실제 번역 시험
 #   bash start-mac.sh                   # 3단계: 마이크로 실시간 번역 (영어)
@@ -87,7 +90,30 @@ if [ "$MODE" = "phone-test" ]; then
   exec .venv/bin/python hub/phone_mic.py
 fi
 
-if [ "$MODE" != "demo" ] && [ "$MODE" != "player-demo" ]; then
+# 키노트 덮개 자막에만 필요한 부품입니다. 따로 설치하므로 실패해도 평소의 예배 모드에는 영향이 없습니다.
+CAPTIONS="${CAPTIONS:-}"
+OVERLAY_ARGS=(--langs "$LANGS" --app "${KEYNOTE_APP:-Keynote}")
+case "$MODE" in
+  keynote*)
+    if [ -n "$CAPTIONS" ]; then
+      [ -f "$CAPTIONS" ] || { echo "자막 파일을 찾을 수 없습니다: $CAPTIONS"; exit 1; }
+      OVERLAY_ARGS+=(--captions "$CAPTIONS")
+    fi
+    if ! .venv/bin/python -c 'import AppKit' 2>/dev/null; then
+      echo "키노트 덮개 자막 부품을 설치합니다 (처음 한 번)…"
+      .venv/bin/python -m pip install -q --prefer-binary -r hub/requirements-keynote.txt
+    fi
+    echo "맥이 '터미널이 Keynote를 제어하려고 합니다'라고 물으면 '허용(확인)'을 누르세요."
+    ;;
+esac
+if [ "$MODE" = "keynote-test" ]; then
+  echo "키노트 덮개 자막 시험: 화면 아래에 시험 띠가 보입니다. 키노트를 재생하고 슬라이드를 넘겨 보세요."
+  echo "  ① 전체 화면 슬라이드 위에 띠가 계속 보이나요?  ② 띠와 이 터미널의 번호가 화면의 슬라이드 번호와 같나요?"
+  echo "끝내려면 Control + C."
+  exec .venv/bin/python hub/keynote_overlay.py --test "${OVERLAY_ARGS[@]}"
+fi
+
+if [ "$MODE" != "demo" ] && [ "$MODE" != "player-demo" ] && [ "$MODE" != "keynote-demo" ]; then
   if [ -f .env ]; then
     set -a; . ./.env; set +a
     if ! key_ok "${GEMINI_API_KEY:-}"; then
@@ -123,7 +149,7 @@ fi
 echo "worship-captions v$(cat VERSION 2>/dev/null || echo '?')"
 
 HUB_ARGS=(--lan-port 8000)  # 성도 휴대폰 통역 페이지 (같은 Wi-Fi에서 http://이 맥 주소:8000)
-case "$MODE" in demo|player-demo) HUB_ARGS+=(--demo) ;; esac
+case "$MODE" in demo|player-demo|keynote-demo) HUB_ARGS+=(--demo) ;; esac
 .venv/bin/python hub/caption_hub.py "${HUB_ARGS[@]+"${HUB_ARGS[@]}"}" &
 HUB_PID=$!
 trap 'kill $HUB_PID 2>/dev/null' EXIT
@@ -179,6 +205,14 @@ PY
     echo "  2) '청중 화면 열기' → 새 창을 프로젝터 화면으로 끌어다 놓고 F 키 (전체 화면)."
     echo "  3) 노트북 창에서 → / ← 또는 클리커로 넘깁니다. T = 번역 켜기/끄기, B = 화면 가림."
     ;;
+  keynote|keynote-phone|keynote-demo)
+    .venv/bin/python hub/keynote_overlay.py "${OVERLAY_ARGS[@]}" &
+    OVERLAY_PID=$!
+    trap 'kill $HUB_PID $OVERLAY_PID 2>/dev/null' EXIT
+    echo "키노트로 평소처럼 발표하세요. 자막은 프로젝터 화면 아래에 겹쳐 나옵니다."
+    echo "  맨 위 메뉴 막대의 '자막 …'에서 번역 켜기/끄기, 글씨 크기, 위치, 언어, 화면을 고릅니다."
+    echo "  휴대폰 연결 QR: http://localhost:8000/connect"
+    ;;
   *)
     # 자막 화면을 기본 브라우저로 엽니다. 프로젝터 쪽으로 옮긴 뒤 Control+Command+F로 전체 화면.
     command -v open >/dev/null && open web/captions.html
@@ -186,7 +220,7 @@ PY
 esac
 
 case "$MODE" in
-  demo|player-demo)
+  demo|player-demo|keynote-demo)
     echo "데모 자막이 4초마다 나옵니다. 끝내려면 Control + C."
     wait "$HUB_PID"
     ;;
@@ -196,17 +230,17 @@ case "$MODE" in
     .venv/bin/python hub/live_engine.py --file "$2" --langs "$LANGS" --notes "$NOTES" "${ENGINE_EXTRA[@]+"${ENGINE_EXTRA[@]}"}"
     echo "녹음 파일 번역이 끝났습니다. 기록: hub/logs/"
     ;;
-  worship-phone)
+  worship-phone|keynote-phone)
     echo "휴대폰을 마이크로 씁니다. 아래에 나오는 https 주소를 휴대폰(같은 Wi-Fi)에서 열고 '시작'을 누르세요."
     echo "맥이 '들어오는 연결을 허용할까요?'라고 물으면 '허용'을 누르세요."
     .venv/bin/python hub/live_engine.py --phone --langs "$LANGS" --notes "$NOTES" "${ENGINE_EXTRA[@]+"${ENGINE_EXTRA[@]}"}"
     ;;
-  live|worship)
+  live|worship|keynote)
     echo "마이크로 듣는 중입니다. 맥의 '시스템 설정 > 사운드 > 입력'에서 핀마이크 수신기를 고르세요."
     echo "처음에는 터미널의 마이크 사용 허용 창이 뜰 수 있습니다 → 허용."
     .venv/bin/python hub/live_engine.py --langs "$LANGS" --notes "$NOTES" "${ENGINE_EXTRA[@]+"${ENGINE_EXTRA[@]}"}"
     ;;
   *)
-    echo "알 수 없는 모드: $MODE (worship | worship-phone | phone-test | player-demo | demo | file | live)"; exit 1
+    echo "알 수 없는 모드: $MODE (worship | worship-phone | phone-test | player-demo | keynote | keynote-phone | keynote-demo | keynote-test | demo | file | live)"; exit 1
     ;;
 esac
