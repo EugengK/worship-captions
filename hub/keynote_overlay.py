@@ -39,30 +39,30 @@ WATCH_SCRIPT = '''
 set failed to 0
 repeat 600 times
   try
-    if application "@APP@" is running then
-      tell application "@APP@"
-        if (count of documents) is 0 then
-          log "NODOC"
-        else if playing then
-          set d to front document
-          set s to current slide of d
-          log "SLIDE " & (slide number of s) & " " & (count of slides of d)
-        else
-          log "IDLE"
-        end if
-      end tell
-    else
-      log "OFF"
-    end if
+    tell @APP@
+      if playing then
+        set d to front document
+        set s to current slide of d
+        log "SLIDE " & (slide number of s) & " " & (count of slides of d)
+      else
+        log "IDLE"
+      end if
+    end tell
     set failed to 0
   on error msg number n
     log "ERROR " & n & " " & msg
     set failed to failed + 1
-    if failed > 10 then return
+    if failed > 6 then return
   end try
   delay 0.3
 end repeat
 '''
+# One-line questions for the report when Keynote does not answer
+PROBES = ("version", "name of every document", "playing", "slide number of current slide of front document")
+
+
+def quoted(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 class KeynoteWatcher(threading.Thread):
@@ -71,7 +71,7 @@ class KeynoteWatcher(threading.Thread):
         self.out, self.app, self.proc, self.stopped, self.last = out, None, None, False, None
 
     def set_app(self, app):
-        """Path of the running Keynote, or None."""
+        """(path, bundle id) of the running Keynote, or None."""
         if app != self.app:
             self.app = app
             self._end()
@@ -81,24 +81,57 @@ class KeynoteWatcher(threading.Thread):
             self.last = line
             self.out.put(("keynote", line))
 
+    @staticmethod
+    def ways(app):
+        """Ways to address the program. A new Keynote (Creator Studio) on a real Mac answered by its
+        path once and refused it later, so all of them are tried in turn."""
+        path, ident = app
+        found = [f"application id {quoted(ident)}"] if ident else []
+        return found + [f"application {quoted(path)}", f"application {quoted(os.path.basename(path)[:-4])}"]
+
     def run(self):
+        app, way, bad, told = None, 0, 0, False
         while not self.stopped:
-            app = self.app
+            if self.app != app:
+                app, way, bad = self.app, 0, 0
             if not app:
                 self._say("OFF")
                 time.sleep(0.3)
                 continue
-            script = WATCH_SCRIPT.replace("@APP@", app.replace("\\", "\\\\").replace('"', '\\"'))
+            ways = self.ways(app)
             # "log" writes to stderr at once (stdout would wait until the script ends)
             self.proc = subprocess.Popen(["osascript", "-"], stdin=subprocess.PIPE,
                                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-            self.proc.stdin.write(script)
+            self.proc.stdin.write(WATCH_SCRIPT.replace("@APP@", ways[way % len(ways)]))
             self.proc.stdin.close()
+            answered = False
             for line in self.proc.stderr:
+                answered = answered or line.startswith(("SLIDE", "IDLE"))
                 self._say(line.strip())
             self.proc.wait()
-            if not self.stopped:
-                time.sleep(0.5)
+            if self.stopped or self.app != app:
+                continue
+            if answered:
+                bad = 0
+            else:
+                way, bad = way + 1, bad + 1
+                if bad == len(ways) and not told:
+                    told = True
+                    self.report(ways)
+            time.sleep(0.5)
+
+    def report(self, ways):
+        lines = []
+        for w in ways:
+            for q in PROBES:
+                try:
+                    got = subprocess.run(["osascript", "-e", f"tell {w} to get {q}"], capture_output=True, text=True,
+                                         timeout=8)
+                    text = (got.stdout if got.returncode == 0 else got.stderr).strip()
+                except subprocess.TimeoutExpired:
+                    text = "(8초 동안 답 없음)"
+                lines.append(f"    {w} | {q} → {text[:160]}")
+        self.out.put(("report", lines))
 
     def _end(self):
         if self.proc and self.proc.poll() is None:
@@ -263,13 +296,15 @@ def run_app(args, show):
             if not url or a.activationPolicy() != 0:  # 0: an ordinary program with windows
                 continue
             path = str(url.path())
+            if not a.isFinishedLaunching():
+                continue
             name = os.path.basename(path).lower()
             if want in (name, name[:-4]) if want else "keynote" in name or ident.endswith("keynote"):
-                app = path
+                app = (path, str(a.bundleIdentifier() or ""))
                 break
         if app != found["app"]:
             found["app"] = app
-            print(f"  키노트 찾음: {app}" if app else "  키노트가 꺼졌습니다.", flush=True)
+            print(f"  키노트 찾음: {app[0]} ({app[1]})" if app else "  키노트가 꺼졌습니다.", flush=True)
             if app:
                 print("  → 허용을 묻는 창이 뜨면 '허용(확인)'을 누르세요.", flush=True)
             watcher.set_app(app)
@@ -329,17 +364,16 @@ def run_app(args, show):
             elif line.split()[1:2] == ["-1700"]:  # no slide number yet: seen on a real Mac as the show starts
                 print("  (슬라이드쇼가 시작되는 중…)", flush=True)
             else:
+                if not show.slide:
+                    status["keynote"] = "키노트가 대답하지 않음"
                 print(f"  (키노트 응답: {line})", flush=True)
             return
         if not status.get("said") and kind != "off":
             status["said"] = True
             print("  ✔ 키노트와 연결됨 (권한 문제 없음)", flush=True)
-        if kind == "nodoc":
-            print("  키노트에 열린 파일이 없습니다 → 키노트에서 예배 파일을 열어 주세요.", flush=True)
-        elif kind == "idle" and not show.slide:
-            print("  키노트 파일이 열려 있습니다 → 이제 재생하세요.", flush=True)
-        status["keynote"] = {"idle": "키노트가 재생 중이 아님", "nodoc": "키노트에서 예배 파일을 열어 주세요",
-                             "off": "키노트를 먼저 열어 주세요"}.get(kind, "")
+        if kind == "idle" and not show.slide:
+            print("  이제 키노트에서 예배 파일을 재생하세요.", flush=True)
+        status["keynote"] = {"idle": "키노트가 재생 중이 아님", "off": "키노트를 먼저 열어 주세요"}.get(kind, "")
         if show.go(no, total, now):
             what = "실시간 번역 켜짐" if show.live else "준비된 자막" if show.fixed else "번역 꺼짐"
             print(f"  키노트 슬라이드 {no} / {total}  {'' if args.test else what}" if no
@@ -433,6 +467,10 @@ def run_app(args, show):
                 break
             if kind == "keynote":
                 on_keynote(value, now)
+            elif kind == "report":
+                print("\n⚠ 키노트가 여러 방법에 모두 대답하지 않습니다. 계속 시도합니다.\n"
+                      "  키노트를 완전히 끝냈다가(⌘Q) 파일을 다시 열어 보세요. 그래도 안 되면 아래를 Claude에게 보내 주세요.",
+                      *value, "", sep="\n", flush=True)
             elif kind == "hub":
                 print("  자막 서버 연결됨" if value else "  자막 서버 끊김 (다시 연결 중)", flush=True)
             elif value.get("type") == "caption" and value.get("source") != "slide" and isinstance(value.get("lines"), list):

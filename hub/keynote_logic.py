@@ -51,11 +51,11 @@ class CaptionFile:
 
 
 def parse_slide_line(line):
-    """One line from the AppleScript: 'SLIDE 12 123' | 'IDLE' | 'NODOC' | 'OFF' | 'ERROR …' -> (kind, number, total)."""
+    """One line from the AppleScript: 'SLIDE 12 123' | 'IDLE' | 'OFF' | 'ERROR …' -> (kind, number, total)."""
     parts = line.strip().split()
     if len(parts) == 3 and parts[0] == "SLIDE" and parts[1].isdigit() and parts[2].isdigit():
         return "slide", int(parts[1]), int(parts[2])
-    if parts and parts[0] in ("IDLE", "NODOC", "OFF", "ERROR"):
+    if parts and parts[0] in ("IDLE", "OFF", "ERROR"):
         return parts[0].lower(), 0, 0
     return None
 
